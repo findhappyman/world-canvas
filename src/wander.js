@@ -382,8 +382,20 @@ export class Wanderer {
     })();
     const near = focus ? " It hangs beside someone else's drawing on a shared wall, as a friendly reply." : "";
     const prompt = `${plan.draw.replace(/[.!\s]+$/, "")}.${near} Make it a complete, lively picture that fills most of the square: clear outlines first, then inner details, then a few color accents. Use 20 to 50 strokes.`;
+    // 模型常把画缩在画框一角：先收齐整幅，放大居中到画框的 85% 再一笔笔落下（最多放大 4 倍）
+    const all = [];
     try {
-      await generate(w.env, prompt, (st) => queue.push(st));
+      await generate(w.env, prompt, (st) => all.push(st));
+      let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+      for (const st of all) for (let i = 0; i < st.p.length; i += 2) {
+        bx0 = Math.min(bx0, st.p[i] - st.w / 2); bx1 = Math.max(bx1, st.p[i] + st.w / 2);
+        by0 = Math.min(by0, st.p[i + 1] - st.w / 2); by1 = Math.max(by1, st.p[i + 1] + st.w / 2);
+      }
+      if (all.length) {
+        const z = Math.min(4, 850 / Math.max(1, bx1 - bx0), 850 / Math.max(1, by1 - by0));
+        const ox = 500 - ((bx0 + bx1) / 2) * z, oy = 500 - ((by0 + by1) / 2) * z;
+        for (const st of all) queue.push({ c: st.c, w: st.w * Math.min(z, 2), p: st.p.map((v, i) => Math.min(1000, Math.max(0, (i % 2 ? oy : ox) + v * z))) });
+      }
     } finally {
       done = true;
       await drip;
