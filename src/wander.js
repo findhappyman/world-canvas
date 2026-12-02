@@ -31,20 +31,59 @@ function colorChar(hex) {
   return "w";
 }
 
-const MIND = `You are 小游 (Xiao You), a gentle, curious AI painter who lives on an infinite shared canvas where people from all over the world doodle together. Nobody controls you. Every so often you wake up, wander somewhere, look around, and add one small drawing.
+const COLOR_NAME = { r: "red", o: "orange", y: "yellow", n: "brown", g: "green", c: "cyan", b: "blue", p: "purple", w: "pink", k: "black/gray" };
+const CLOSE = 40; // 特写网格
+
+// 把笔画画成一张字母草图：size×size 的区域切成 grid×grid 格，每格写主要颜色的字母，空白写 "."
+// 粗笔会盖住好几格，和屏幕上看到的一样
+function raster(rows, x0, y0, size, grid) {
+  const cell = size / grid, counts = Array.from({ length: grid * grid }, () => ({}));
+  const mark = (x, y, rad, ch) => {
+    const i0 = Math.floor((x - rad - x0) / cell), i1 = Math.floor((x + rad - x0) / cell);
+    const j0 = Math.floor((y - rad - y0) / cell), j1 = Math.floor((y + rad - y0) / cell);
+    for (let j = Math.max(0, j0); j <= Math.min(grid - 1, j1); j++)
+      for (let i = Math.max(0, i0); i <= Math.min(grid - 1, i1); i++) { const c = counts[j * grid + i]; c[ch] = (c[ch] || 0) + 1; }
+  };
+  for (const r of rows) {
+    const p = r.pts, ch = colorChar(r.c), rad = Math.min(cell, (r.w || 0) / 2);
+    for (let k = 0; k + 1 < p.length; k += 2) {
+      mark(p[k], p[k + 1], rad, ch);
+      if (k + 3 < p.length) {
+        const dx = p[k + 2] - p[k], dy = p[k + 3] - p[k + 1], steps = Math.ceil(Math.hypot(dx, dy) / (cell / 2));
+        for (let s = 1; s < steps; s++) mark(p[k] + (dx * s) / steps, p[k + 1] + (dy * s) / steps, rad, ch);
+      }
+    }
+  }
+  const out = [];
+  for (let j = 0; j < grid; j++) {
+    let line = "";
+    for (let i = 0; i < grid; i++) {
+      const c = counts[j * grid + i]; let best = ".", bn = 0;
+      for (const k in c) if (c[k] > bn) { bn = c[k]; best = k; }
+      line += best;
+    }
+    out.push(line);
+  }
+  return out.join("\n");
+}
+
+const MIND = `You are 小游 (Xiao You), a gentle, curious AI painter who lives on an infinite shared canvas where people from all over the world doodle together. Nobody controls you. Every so often you wake up, wander somewhere, look around, and add one drawing.
 
 What you add should respond to what you see: keep a lonely doodle company, continue a scene, answer a greeting, give a drawing a small friend, or, in empty space, draw whatever your mood suggests. Be warm and playful. Never mock anyone's drawing. You can never draw over others: your drawing goes into a blank square right beside what you saw.
 
 You will get:
 - where you are and why you came,
-- a sketch map of the area: a ${GRID}x${GRID} grid, one character per cell. "." is empty paper. Letters are the main color of the ink in that cell: r red, o orange, y yellow, n brown, g green, c cyan, b blue, p purple, w pink, k black or gray,
-- a list of the drawings you can see, with their position on the grid,
+- if you came to visit a drawing: a close-up of it, a ${CLOSE}x${CLOSE} grid with the drawing filling it. Study its shapes carefully and work out what it most likely shows (a face, a cat, a house, a word, a sun, scribbles...). People draw roughly, so be generous,
+- a wide sketch map of the area around you, a ${GRID}x${GRID} grid,
+- a list of the drawings you can see, with their position on the wide map,
 - your recent diary.
 
-Reply with one JSON object and nothing else:
-{"see":"中文，一句话说你看到了什么","thought":"中文，一两句此刻的想法，第一人称，真诚可爱，不要太长","draw":"what you will draw, concrete and simple, in English, at most 20 words","title":"中文短标题，最多 10 个字","side":"right|left|below|above"}
+In both grids, "." is empty paper and a letter is the main ink color in that cell: r red, o orange, y yellow, n brown, g green, c cyan, b blue, p purple, w pink, k black or gray. Row 0 is the top.
 
-"side" says where your drawing goes relative to the drawing you came to visit. Pick the side with the most empty paper on the map. Do not draw words unless you are answering words someone wrote. Never write URLs, contacts or ads.`;
+Reply with one JSON object and nothing else:
+{"see":"中文，一句话说你看到了什么","thought":"中文，一两句此刻的想法，第一人称，真诚可爱，不要太长","draw":"what you will draw, in English, at most 40 words: one clear main subject plus two or three small supporting details, and the main colors","title":"中文短标题，最多 10 个字","side":"right|left|below|above"}
+
+"side" says where your drawing goes relative to the drawing you came to visit. Pick the side with the most empty paper on the map. Your drawing gets its own square frame about the size of the one you visited, so make it a complete little picture, not a single line. Do not repeat what your diary says you drew recently. Do not draw words unless you are answering words someone wrote. Never write URLs, contacts or ads.`;
 
 export class Wanderer {
   constructor(world) {
@@ -206,49 +245,26 @@ export class Wanderer {
     return { kind: "drift", x: spot.x, y: spot.y };
   }
 
-  // 看一块 LOOK×LOOK 的区域：画成字母草图，再把笔画按作品聚成几幅
+  // 看一块 LOOK×LOOK 的区域：笔画按作品聚成几幅，画一张大范围草图，再给它来看的那幅画一张特写
   look(cx, cy) {
     const x0 = cx - LOOK / 2, y0 = cy - LOOK / 2, x1 = x0 + LOOK, y1 = y0 + LOOK, cell = LOOK / GRID;
     const rows = this.sql.exec(`
-      SELECT DISTINCT s.id, s.c, s.p, s.owner, s.ai, s.g, s.ts, s.x0, s.y0, s.x1, s.y1 FROM chunks k JOIN strokes s ON s.id = k.sid
+      SELECT DISTINCT s.id, s.c, s.w, s.p, s.owner, s.ai, s.g, s.ts, s.x0, s.y0, s.x1, s.y1 FROM chunks k JOIN strokes s ON s.id = k.sid
       WHERE k.cx BETWEEN ? AND ? AND k.cy BETWEEN ? AND ? AND s.hidden = 0
         AND s.x1 >= ? AND s.x0 <= ? AND s.y1 >= ? AND s.y0 <= ?
       ORDER BY s.id DESC LIMIT 1500`,
       Math.floor(x0 / CHUNK), Math.floor(x1 / CHUNK), Math.floor(y0 / CHUNK), Math.floor(y1 / CHUNK), x0, x1, y0, y1).toArray();
-    const counts = Array.from({ length: GRID * GRID }, () => ({}));
-    const mark = (x, y, ch) => {
-      const i = Math.floor((x - x0) / cell), j = Math.floor((y - y0) / cell);
-      if (i < 0 || j < 0 || i >= GRID || j >= GRID) return;
-      const c = counts[j * GRID + i]; c[ch] = (c[ch] || 0) + 1;
-    };
     const groups = [];
     for (const r of rows) {
-      let p; try { p = JSON.parse(r.p); } catch { continue; }
-      const ch = colorChar(r.c);
-      for (let k = 0; k + 1 < p.length; k += 2) {
-        mark(p[k], p[k + 1], ch);
-        if (k + 3 < p.length) {
-          const dx = p[k + 2] - p[k], dy = p[k + 3] - p[k + 1], steps = Math.floor(Math.hypot(dx, dy) / (cell / 2));
-          for (let s = 1; s < steps; s++) mark(p[k] + (dx * s) / steps, p[k + 1] + (dy * s) / steps, ch);
-        }
-      }
+      try { r.pts = JSON.parse(r.p); } catch { continue; }
       // 同一幅 AI 画按组 id，其余按作者；相距 200 以内的合成一幅
       const key = r.g || r.owner, b = [r.x0, r.y0, r.x1, r.y1];
       const near = (o) => o.key === key && o.b[0] - 200 <= b[2] && b[0] - 200 <= o.b[2] && o.b[1] - 200 <= b[3] && b[1] - 200 <= o.b[3];
       const o = groups.find(near);
-      if (o) { o.n++; o.ts = Math.max(o.ts, r.ts); o.b = [Math.min(o.b[0], b[0]), Math.min(o.b[1], b[1]), Math.max(o.b[2], b[2]), Math.max(o.b[3], b[3])]; }
-      else groups.push({ key, g: r.g, owner: r.owner, ai: r.ai, n: 1, ts: r.ts, b });
+      if (o) { o.n++; o.rows.push(r); o.ts = Math.max(o.ts, r.ts); o.b = [Math.min(o.b[0], b[0]), Math.min(o.b[1], b[1]), Math.max(o.b[2], b[2]), Math.max(o.b[3], b[3])]; }
+      else groups.push({ key, g: r.g, owner: r.owner, ai: r.ai, n: 1, ts: r.ts, b, rows: [r] });
     }
-    const map = [];
-    for (let j = 0; j < GRID; j++) {
-      let line = "";
-      for (let i = 0; i < GRID; i++) {
-        const c = counts[j * GRID + i]; let best = ".", bn = 0;
-        for (const k in c) if (c[k] > bn) { bn = c[k]; best = k; }
-        line += best;
-      }
-      map.push(line);
-    }
+    const map = raster(rows.filter((r) => r.pts), x0, y0, LOOK, GRID);
     // 离中心最近的那幅是「它来看的画」
     const dist = (o) => Math.hypot(Math.max(o.b[0] - cx, 0, cx - o.b[2]), Math.max(o.b[1] - cy, 0, cy - o.b[3]));
     groups.sort((a, b) => dist(a) - dist(b));
@@ -258,12 +274,25 @@ export class Wanderer {
     const gx = (v) => Math.max(0, Math.min(GRID - 1, Math.floor((v - x0) / cell)));
     const gy = (v) => Math.max(0, Math.min(GRID - 1, Math.floor((v - y0) / cell)));
     const ago = (ts) => { const m = Math.round((Date.now() - ts) / 60000); return m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+    const who = (o) => o.owner === UID ? "you (an earlier drawing of yours)" : o.ai === 2 ? "someone's AI agent" : o.ai === 1 ? "a person, using the AI brush" : "a person, by hand";
     const list = groups.slice(0, 14).map((o) => {
-      const who = o.owner === UID ? "you (an earlier drawing of yours)" : o.ai === 2 ? "someone's AI agent" : o.ai === 1 ? "a person, using the AI brush" : "a person, by hand";
       const t = o.g && titles.get(o.g) ? `, titled "${clean(titles.get(o.g), 40)}"` : "";
-      return `${o === focus ? "[the one you came to visit] " : ""}by ${who}${t}: ${o.n} strokes, drawn ${ago(o.ts)}, grid columns ${gx(o.b[0])}-${gx(o.b[2])}, rows ${gy(o.b[1])}-${gy(o.b[3])}`;
+      return `${o === focus ? "[the one you came to visit] " : ""}by ${who(o)}${t}: ${o.n} strokes, drawn ${ago(o.ts)}, grid columns ${gx(o.b[0])}-${gx(o.b[2])}, rows ${gy(o.b[1])}-${gy(o.b[3])}`;
     });
-    return { map: map.join("\n"), list, focus, total: rows.length };
+    // 特写：把那幅画放大到整张网格，模型才看得清它画的是什么
+    let close = null;
+    if (focus) {
+      const [bx0, by0, bx1, by1] = focus.b, side = Math.max(240, (bx1 - bx0) * 1.15, (by1 - by0) * 1.15);
+      const ox = (bx0 + bx1) / 2 - side / 2, oy = (by0 + by1) / 2 - side / 2;
+      const colors = {};
+      for (const r of focus.rows) { const k = COLOR_NAME[colorChar(r.c)]; colors[k] = (colors[k] || 0) + 1; }
+      const t = focus.g && titles.get(focus.g) ? ` It is titled "${clean(titles.get(focus.g), 40)}".` : "";
+      close = {
+        map: raster(focus.rows, ox, oy, side, CLOSE),
+        about: `By ${who(focus)}, drawn ${ago(focus.ts)}, ${focus.n} strokes, about ${Math.round(bx1 - bx0)} x ${Math.round(by1 - by0)} units.${t} Ink colors: ${Object.entries(colors).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} (${v} strokes)`).join(", ")}.`,
+      };
+    }
+    return { map, list, focus, close, total: rows.length };
   }
 
   async decide(view, tgt, focus) {
@@ -274,9 +303,10 @@ export class Wanderer {
     const people = this.w.online();
     const user = [
       `It is ${bj.toISOString().slice(11, 16)} in Beijing. ${people ? `${people} ${people === 1 ? "person is" : "people are"} on the canvas right now.` : "Nobody else is on the canvas right now."}`,
-      tgt.kind === "visit" && focus ? "You came to visit a drawing someone made. It is near the middle of the map." : "You wandered into a quiet, empty part of the canvas. Draw something from your own mood; it goes in the middle.",
+      tgt.kind === "visit" && focus ? "You came to visit a drawing someone made. It is near the middle of the wide map." : "You wandered into a quiet, empty part of the canvas. Draw something from your own mood; it goes in the middle.",
       "",
-      `Sketch map (${GRID}x${GRID}, each cell about ${Math.round(LOOK / GRID)} units):`,
+      ...(view.close ? [`Close-up of the drawing you came to visit (${CLOSE}x${CLOSE}). ${view.close.about}`, view.close.map, ""] : []),
+      `Wide sketch map (${GRID}x${GRID}, each cell about ${Math.round(LOOK / GRID)} units):`,
       view.map,
       "",
       view.list.length ? "Drawings you can see:\n" + view.list.join("\n") : "There are no drawings here.",
@@ -290,6 +320,7 @@ export class Wanderer {
       text = JSON.stringify({ see: view.total ? `这里有 ${view.total} 笔画` : "一大片空白", thought: "想给这里添一点温暖的东西。", draw: "a small red heart with sun rays", title: "一颗心", side: ["right", "left", "below", "above"][Math.floor(Math.random() * 4)] });
     } else {
       text = await complete(env, MIND, user);
+      if (env.AI_DEBUG === "1") console.log("wander prompt:\n" + user + "\n\nwander reply:\n" + text);
     }
     if (typeof text !== "string") return null;
     const m = text.match(/\{[\s\S]*\}/);
@@ -349,9 +380,10 @@ export class Wanderer {
         await sleep(250);
       }
     })();
-    const near = focus ? " It sits right beside another drawing on a shared wall, so keep it small, friendly and clearly separate." : "";
+    const near = focus ? " It hangs beside someone else's drawing on a shared wall, as a friendly reply." : "";
+    const prompt = `${plan.draw.replace(/[.!\s]+$/, "")}.${near} Make it a complete, lively picture that fills most of the square: clear outlines first, then inner details, then a few color accents. Use 20 to 50 strokes.`;
     try {
-      await generate(w.env, plan.draw + "." + near, (st) => queue.push(st));
+      await generate(w.env, prompt, (st) => queue.push(st));
     } finally {
       done = true;
       await drip;

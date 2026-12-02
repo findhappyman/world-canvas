@@ -126,10 +126,11 @@ export async function generate(env, prompt, onStroke) {
     return { n, why: null };
   }
 
-  let buf = "", skipped = false;
+  let buf = "", skipped = false, bad = 0, raw = "";
   const take = (line) => {
     if (line.trim() === "SKIP") skipped = true;
-    else emit(line);
+    else if (parseLine(line)) emit(line);
+    else if (line.trim()) bad++;
   };
   try {
     const end = Date.now() + TOTAL_MS;
@@ -144,6 +145,7 @@ export async function generate(env, prompt, onStroke) {
     }), FIRST_MS);
     for await (const t of textDeltas(body, end)) {
       buf += t;
+      if (env.AI_DEBUG === "1") raw += t;
       let i;
       while ((i = buf.indexOf("\n")) >= 0) {
         take(buf.slice(0, i));
@@ -151,6 +153,8 @@ export async function generate(env, prompt, onStroke) {
       }
     }
     if (buf) take(buf);
+    if (env.AI_DEBUG === "1") console.log("ai raw output:\n" + raw);
+    if (bad) console.log(`ai generate: ${n} strokes, ${bad} lines not understood`);
     if (!n) return { n, why: skipped ? "skip" : "fail" };
     return { n, why: null };
   } catch (err) {
