@@ -152,6 +152,26 @@
   #agent .acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; flex-wrap: wrap; }
   #agent .acts button { padding: 8px 14px; border-radius: 10px; font-weight: 600; border: 1px solid var(--line); background: #fff; }
   #agent .acts button.go { background: var(--ink); color: #fff; border-color: var(--ink); }
+  /* 小游的信：有新信时顶上出一条提示，拆开后信纸在工具栏上方，画露在信纸上面 */
+  #mail { position: fixed; left: 50%; top: 68px; transform: translateX(-50%); z-index: 4; display: flex; align-items: center; gap: 4px; padding: 5px 5px 5px 14px;
+    max-width: calc(100vw - 24px); font-size: 13px; white-space: nowrap; }
+  #mail[hidden], #letter[hidden], #postcard[hidden] { display: none; }
+  #mailOpen { margin-left: 8px; padding: 8px 14px; border-radius: 10px; background: var(--ink); color: #fff; font-weight: 600; }
+  #mailX, #ltClose { width: 32px; height: 32px; border-radius: 8px; color: var(--muted); flex: none; }
+  #letter { position: fixed; left: 50%; bottom: calc(max(16px, env(safe-area-inset-bottom)) + 64px); transform: translateX(-50%); z-index: 4;
+    width: min(420px, calc(100vw - 24px)); padding: 14px 16px 12px; background: #fffdf6; }
+  #letter header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -6px -8px 0 0; color: var(--muted); font-size: 12px; }
+  #ltText { margin: 4px 0 12px; font: 19px/1.6 "Kaiti SC", "STKaiti", "KaiTi", "Songti SC", serif; user-select: text; -webkit-user-select: text; }
+  #letter .acts { display: flex; align-items: center; gap: 6px; }
+  #letter .acts button, #postcard .acts button { padding: 8px 12px; border-radius: 10px; font-size: 13px; font-weight: 600; border: 1px solid var(--line); background: #fff; }
+  #letter .acts button.go, #postcard .acts button.go { background: var(--ink); color: #fff; border-color: var(--ink); }
+  #letter .acts button:disabled { opacity: .35; cursor: default; }
+  #ltNav { margin-left: auto; display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  #ltNav[hidden] { display: none; }
+  #postcard { position: fixed; inset: 0; z-index: 10; background: rgba(27,27,31,.55); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; padding: 20px; }
+  #postcard img { max-width: min(440px, 100%); max-height: calc(100% - 90px); border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.3); -webkit-touch-callout: default; user-select: auto; -webkit-user-select: auto; }
+  #postcard .tip { color: #fff; font-size: 13px; }
+  #postcard .acts { display: flex; gap: 8px; }
   #toast { position: fixed; left: 50%; bottom: 86px; transform: translate(-50%, 8px); padding: 9px 14px; font-size: 13px;
     opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s; white-space: nowrap; max-width: calc(100vw - 24px);
     overflow: hidden; text-overflow: ellipsis; }
@@ -186,6 +206,8 @@
     #tAI { padding: 0 10px 0 8px; }
     .sz { width: 26px; }
     #ai { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 100px); }
+    #letter { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 100px); }
+    #mail { top: calc(max(12px, env(safe-area-inset-top)) + 92px); }
     #toast { bottom: 128px; }
   }
 </style>
@@ -269,6 +291,22 @@
   <div class="acts"><button id="agOff" hidden>停用</button><button id="agClose">关闭</button></div>
 </div>
 
+<div id="mail" class="card" hidden role="status"><span id="mailText"></span><button id="mailOpen">拆开</button><button id="mailX" aria-label="稍后再看">✕</button></div>
+<div id="letter" class="card" hidden role="dialog" aria-label="小游的信">
+  <header><span id="ltMeta"></span><button id="ltClose" aria-label="关闭">✕</button></header>
+  <p id="ltText"></p>
+  <div class="acts">
+    <button class="go" id="ltSave">存成图片</button>
+    <button id="ltSee">再看看画</button>
+    <span id="ltNav"><button id="ltPrev" aria-label="上一封">‹</button><span id="ltN"></span><button id="ltNext" aria-label="下一封">›</button></span>
+  </div>
+</div>
+<div id="postcard" hidden role="dialog" aria-label="明信片">
+  <img id="pcImg" alt="小游的信和两幅画">
+  <div class="tip" id="pcTip"></div>
+  <div class="acts"><button class="go" id="pcShare">分享</button><button id="pcDown">下载</button><button id="pcClose">关闭</button></div>
+</div>
+
 <div id="toast" class="card"></div>
 
 <script>
@@ -279,7 +317,7 @@
   const SIZES = [3, 7, 16]; // 屏幕像素
 
   const $ = (id) => document.getElementById(id);
-  const cv = $('c'), ctx = cv.getContext('2d');
+  const cv = $('c'), ctx = cv.getContext('2d'), mainCtx = ctx;
   const store = {
     get(k) { try { return localStorage.getItem(k); } catch { return null; } },
     set(k, v) { try { localStorage.setItem(k, v); } catch {} },
@@ -463,7 +501,9 @@
         case 'welcome': if (adminKey) send({ t: 'admin', key: adminKey }); me.id = m.id; me.h = m.h; $('me').querySelector('i').style.background = m.h; setCount(m.n); $('tAI').hidden = !m.ai; if (!isAdmin) $('btnWander').hidden = !m.wa;
           if (needEntry) send({ t: 'empty', entry: true });
           send({ t: 'echo', since: Number(store.get('wc_echo_seen')) || 0 });
+          send({ t: 'letters' });
           break;
+        case 'letters': gotLetters(m.list); break;
         case 'echo':
           echoes = m.list; echoMax = Math.max(0, ...m.list.map((e) => e.ts)); showEcho();
           break;
@@ -717,7 +757,7 @@
   document.addEventListener('visibilitychange', () => { if (!document.hidden) send({ t: 'hb' }); });
 
   // ---------- 绘制 ----------
-  function path(p, w, c) {
+  function path(p, w, c, ctx = mainCtx) {
     ctx.strokeStyle = c; ctx.fillStyle = c; ctx.lineWidth = w;
     const n = p.length;
     if (n < 4 || (n === 4 && p[0] === p[2] && p[1] === p[3])) {
@@ -1009,12 +1049,13 @@
   // 回音：别人在我的画旁边新添的笔画。有回音时「我的画」先带你去看回音，看完再回到平常的翻看
   let echoes = [], echoMax = 0;
   function showEcho() {
-    const n = echoes.reduce((a, e) => a + e.people, 0);
+    const mail = unread().length, n = echoes.reduce((a, e) => a + e.people, 0) + mail;
     $('echoN').hidden = !n; $('echoN').textContent = n > 99 ? '99+' : n;
-    $('btnMine').title = n ? '有人在你的画旁边添了东西，点一下去看 (M)' : '回到我画过的地方，再点一次看上一幅 (M)';
+    $('btnMine').title = mail ? '小游给你写了信，点一下拆开 (M)' : n ? '有人在你的画旁边添了东西，点一下去看 (M)' : '回到我画过的地方，再点一次看上一幅 (M)';
   }
   $('btnMine').onclick = () => {
     needEntry = false;
+    if (unread().length) { openMail(); return; }
     const e = echoes.shift();
     if (!e) { send({ t: 'mine' }); return; }
     flyTo(e.x, e.y, clamp(Math.min(W, H) * 0.7 / e.span, MINZ, 2));
@@ -1025,6 +1066,103 @@
   };
   // 一直开着页面也能收到新回音（正在看回音时不刷新，免得列表被打乱）
   setInterval(() => { if (!echoes.length && ws && ws.readyState === 1) ws.send(JSON.stringify({ t: 'echo', since: Number(store.get('wc_echo_seen')) || 0 })); }, 5 * 60000);
+
+  // ---------- 小游的信：它看了你的画、在旁边画了回应，就写一封信给你 ----------
+  let letters = [], ltAt = 0, mailOff = 0; // mailOff：点过 ✕ 的最新一封，别再弹提示（红点还在）
+  const ltSeen = () => Number(store.get('wc_letter_seen')) || 0;
+  function unread() { return letters.filter((l) => l.id > ltSeen()); }
+  function gotLetters(list) {
+    const id = letters[ltAt]?.id;
+    letters = list;
+    if (!$('letter').hidden) {
+      const i = letters.findIndex((l) => l.id === id);
+      if (i < 0) $('letter').hidden = true; else { ltAt = i; ltNav(); }
+    }
+    showMail(); showEcho(); renderWatch();
+  }
+  function showMail() {
+    const u = unread();
+    $('mail').hidden = !u.length || !$('letter').hidden || u[u.length - 1].id <= mailOff;
+    $('mailText').textContent = u.length > 1 ? `✉️ 小游给你写了 ${u.length} 封信` : '✉️ 小游看了你的画，给你写了信';
+  }
+  function openMail() { openLetter(letters.findIndex((l) => l.id > ltSeen())); }
+  function openLetter(i) {
+    const l = letters[i];
+    if (!l) return;
+    ltAt = i; needEntry = false; follow = false;
+    if (l.id > ltSeen()) store.set('wc_letter_seen', String(l.id));
+    $('watch').hidden = true; clearInterval(waTick);
+    $('ltMeta').textContent = `✉️ 小游 · ${ago(Date.now() - l.ts)}${l.title ? ` · 它画了「${l.title}」` : ''}`;
+    $('ltText').textContent = l.txt;
+    $('letter').hidden = false;
+    ltNav(); showMail(); showEcho(); ltFly();
+  }
+  function ltNav() {
+    $('ltNav').hidden = letters.length < 2; $('ltN').textContent = `${ltAt + 1}/${letters.length}`;
+    $('ltPrev').disabled = ltAt < 1; $('ltNext').disabled = ltAt >= letters.length - 1;
+  }
+  // 你的画和它的画一起框进来；你的画特别大时，只取靠近它那一块
+  function ltArea(l) {
+    const far = l.s * 2, b = [Math.max(l.b[0], l.x - far), Math.max(l.b[1], l.y - far), Math.min(l.b[2], l.x + l.s + far), Math.min(l.b[3], l.y + l.s + far)];
+    if (b[0] >= b[2] || b[1] >= b[3]) return [l.x, l.y, l.x + l.s, l.y + l.s]; // 附近没空地、画到远处去了
+    return [Math.min(b[0], l.x), Math.min(b[1], l.y), Math.max(b[2], l.x + l.s), Math.max(b[3], l.y + l.s)];
+  }
+  function ltFly() {
+    const a = ltArea(letters[ltAt]), top = W <= 560 ? 100 : 64, bot = $('letter').getBoundingClientRect().top - 12;
+    const z = clamp(Math.min((W - 32) / (a[2] - a[0]), Math.max(80, bot - top) / (a[3] - a[1])), MINZ, 2);
+    flyTo((a[0] + a[2]) / 2, (a[1] + a[3]) / 2 + (H / 2 - (top + bot) / 2) / z, z);
+  }
+  $('mailOpen').onclick = openMail;
+  $('mailX').onclick = () => { mailOff = letters[letters.length - 1]?.id || 0; showMail(); };
+  $('ltClose').onclick = () => { $('letter').hidden = true; showMail(); toast('想回它，就在旁边添几笔，它路过时会再来看', 4000); };
+  $('ltSee').onclick = ltFly;
+  $('ltPrev').onclick = () => openLetter(ltAt - 1);
+  $('ltNext').onclick = () => openLetter(ltAt + 1);
+
+  // 明信片：上面是两幅画，下面是信
+  function postcard(l) {
+    const a = ltArea(l), list = [...strokes.values()].filter((s) => s.b[0] <= a[2] && s.b[2] >= a[0] && s.b[1] <= a[3] && s.b[3] >= a[1]).sort((p, q) => p.id - q.id);
+    if (!list.some((s) => s.b[0] < l.x + l.s && s.b[2] > l.x && s.b[1] < l.y + l.s && s.b[3] > l.y)) return null;
+    const c = document.createElement('canvas'), g = c.getContext('2d'), PW = 1080, M = 72, font = '"Kaiti SC", "STKaiti", "KaiTi", "Songti SC", serif';
+    g.font = `46px ${font}`;
+    const lines = []; let line = '';
+    for (const ch of l.txt) {
+      if (g.measureText(line + ch).width > PW - M * 2 && !/[，。！？、；：」』）~…,.!?]/.test(ch)) { lines.push(line); line = ch; } else line += ch;
+    }
+    if (line) lines.push(line);
+    const aw = PW - M * 2, ah = Math.round(clamp(aw * (a[3] - a[1]) / (a[2] - a[0]), 520, 1000)), ty = M + ah + 84;
+    c.width = PW; c.height = ty + lines.length * 72 + 130;
+    g.fillStyle = '#fffdf6'; g.fillRect(0, 0, c.width, c.height);
+    g.save();
+    g.beginPath(); g.roundRect(M, M, aw, ah, 20); g.fillStyle = PAPER; g.fill(); g.strokeStyle = '#e6e3dc'; g.lineWidth = 3; g.stroke(); g.clip();
+    const z = Math.min(aw / (a[2] - a[0]), ah / (a[3] - a[1])) * 0.92;
+    g.translate(M + aw / 2, M + ah / 2); g.scale(z, z); g.translate(-(a[0] + a[2]) / 2, -(a[1] + a[3]) / 2);
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    for (const s of list) path(s.p, s.w, s.c, g);
+    g.restore();
+    g.fillStyle = '#1b1b1f'; g.textBaseline = 'alphabetic'; g.font = `46px ${font}`;
+    lines.forEach((t, i) => g.fillText(t, M, ty + i * 72));
+    const d = new Date(l.ts), fy = c.height - 56;
+    g.font = `34px ${font}`; g.fillStyle = '#6f6e77'; g.fillText(`小游（AI） ${d.getMonth() + 1}月${d.getDate()}日`, M, fy);
+    g.font = '28px -apple-system, "PingFang SC", sans-serif'; g.textAlign = 'right'; g.fillText('无界画布 canvas.findhappyman.com', PW - M, fy);
+    return c;
+  }
+  let pcFile = null;
+  $('ltSave').onclick = () => {
+    const c = postcard(letters[ltAt]);
+    if (!c) { toast('画还没加载出来，稍等一下再点'); return; }
+    const url = c.toDataURL('image/png'), bin = atob(url.split(',')[1]);
+    pcFile = new File([Uint8Array.from(bin, (x) => x.charCodeAt(0))], '小游的信.png', { type: 'image/png' });
+    $('pcImg').src = url;
+    $('pcTip').textContent = matchMedia('(pointer: coarse)').matches ? '长按图片可以保存' : '';
+    $('pcShare').hidden = !(navigator.canShare && navigator.canShare({ files: [pcFile] }));
+    $('postcard').hidden = false;
+  };
+  $('pcShare').onclick = () => navigator.share({ files: [pcFile] }).catch(() => {});
+  $('pcDown').onclick = () => { const a = document.createElement('a'); a.href = $('pcImg').src; a.download = pcFile.name; a.click(); };
+  $('pcClose').onclick = () => { $('postcard').hidden = true; };
+  $('postcard').onclick = (e) => { if (e.target === $('postcard')) $('postcard').hidden = true; };
+
   const seenWorks = []; // 最近看过的作品，随便逛逛时尽量不重复
   $('btnRandom').onclick = () => { needEntry = false; send({ t: 'random', skip: seenWorks }); };
   $('btnShare').onclick = async () => {
@@ -1153,6 +1291,7 @@
       acts.append(btn('飞过去看', 'go', () => { follow = false; waFollow(); renderWatch(); }));
       acts.append(btn(follow ? '✓ 跟着它' : '跟着它', follow ? 'on' : '', () => { follow = !follow; if (follow) waFollow(); renderWatch(); }));
     }
+    if (letters.length) acts.append(btn(`✉️ 写给你的信 ${letters.length}`, '', () => openLetter(letters.length - 1)));
     if (isAdmin) {
       acts.append(btn('现在就出发', '', () => { send({ t: 'wander', op: 'now' }); toast('小游出门了'); }));
       acts.append(btn(s.paused ? '继续' : '暂停', '', () => send({ t: 'wander', op: s.paused ? 'resume' : 'pause' })));

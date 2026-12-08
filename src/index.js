@@ -3,7 +3,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { generate } from "./ai.js";
 import { initAgentTables, issueKey, revokeKeys, handleAgentHttp } from "./agent.js";
-import { Wanderer } from "./wander.js";
+import { Wanderer, WANDER_UID } from "./wander.js";
 
 const CHUNK = 2048; // 世界单位；须与前端一致
 const COLOR = /^#[0-9a-f]{6}$/;
@@ -239,7 +239,7 @@ export class World extends DurableObject {
 
     switch (m.t) {
       case "hello": {
-        if (typeof m.uid === "string" && m.uid.length >= 8 && m.uid.length <= 64) me.uid = m.uid;
+        if (typeof m.uid === "string" && m.uid.length >= 8 && m.uid.length <= 64 && m.uid !== WANDER_UID) me.uid = m.uid; // 不许冒充小游
         me.n = String(m.name ?? "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, 16) || "旅人";
         ws.serializeAttachment(me);
         const fresh = Math.max(0, (me.first ?? 0) + NEW_MS - now);
@@ -427,6 +427,10 @@ export class World extends DurableObject {
       case "echo": {
         const since = Number.isFinite(m.since) ? m.since : 0;
         ws.send(JSON.stringify({ t: "echo", list: me.uid ? this.echoes(me.uid, since) : [] }));
+        break;
+      }
+      case "letters": {
+        ws.send(JSON.stringify({ t: "letters", list: this.wander.letters(me.uid) }));
         break;
       }
       case "mine": {
@@ -689,7 +693,7 @@ export class World extends DurableObject {
     }));
   }
 
-  // 回音：我画完之后，别人在我的画旁边（ECHO_PAD 以内）新添的笔画，按作品汇总
+  // 回音：我画完之后，别人在我的画旁边（ECHO_PAD 以内）新添的笔画，按作品汇总（小游画的不算，它会另外写信）
   echoes(uid, since) {
     const out = [];
     for (const w of this.workBoxes(uid)) {
@@ -698,11 +702,11 @@ export class World extends DurableObject {
       const rs = this.sql.exec(`
         SELECT DISTINCT s.id, s.owner, s.x0, s.y0, s.x1, s.y1, s.ts FROM chunks k JOIN strokes s ON s.id = k.sid
         WHERE k.cx BETWEEN ? AND ? AND k.cy BETWEEN ? AND ?
-          AND s.owner != ? AND s.hidden = 0 AND s.ts > ?
+          AND s.owner != ? AND s.owner != ? AND s.hidden = 0 AND s.ts > ?
           AND s.x1 >= ? AND s.x0 <= ? AND s.y1 >= ? AND s.y0 <= ?
         LIMIT 2000`,
         Math.floor(q[0] / CHUNK), Math.floor(q[2] / CHUNK), Math.floor(q[1] / CHUNK), Math.floor(q[3] / CHUNK),
-        uid, after, q[0], q[2], q[1], q[3]).toArray();
+        uid, WANDER_UID, after, q[0], q[2], q[1], q[3]).toArray();
       if (!rs.length) continue;
       const people = new Set(), b = [...w.b];
       let ts = 0;
