@@ -79,6 +79,8 @@ You will get:
 - a list of the drawings you can see, with their position on the wide map,
 - a list of what you drew recently, and an idea to start from.
 
+The grids are only how you see: in the picture itself there are no cells, rows or letter codes. In "see", "thought", "title" and "letter", talk about real shapes and colors (say 黑色, never "k"), and never mention grids, cells, rows, columns or code letters.
+
 In both grids, "." is empty paper and a letter is the main ink color in that cell: r red, o orange, y yellow, n brown, g green, c cyan, b blue, p purple, w pink, k black or gray. Row 0 is the top.
 
 Reply with one JSON object and nothing else:
@@ -119,6 +121,22 @@ const REST = 3 * DAY; // 同一幅画看过之后，至少隔这么久再去（�
 function cleanLetter(v) {
   const t = clean(v, 90);
   return /https?:|www\.|\.(com|cn|net|org|io|top|xyz)\b|@|\d{5,}|微信|加群|扫码/i.test(t) ? "" : t;
+}
+
+// 说漏了草图里的内部记号（单个颜色字母、几行几列、网格）的话，整句不要
+const plain = (t) => (/(?<![A-Za-z])[roygncbpwk](?![A-Za-z])|网格|坐标|行[^，。！？]{0,4}列|第\s*[\d一二三四五六七八九十]+\s*[行列]/.test(t) ? "" : t);
+
+// 一幅画算不算「画」：误点的小点、手滑的一小道不算。用笔画长度除以笔粗来量，放大很多倍画的小画也能认出来
+function trivial(o) {
+  let ink = 0, thin = Infinity;
+  for (const { pts: p, w } of o.rows) {
+    let len = 0;
+    for (let k = 2; k + 1 < p.length; k += 2) len += Math.hypot(p[k] - p[k - 2], p[k + 1] - p[k - 1]);
+    ink += len / Math.max(w, 0.01);
+    thin = Math.min(thin, w);
+  }
+  const span = Math.max(o.b[2] - o.b[0], o.b[3] - o.b[1]);
+  return span < thin * 4 || (o.n < 6 && ink < 10);
 }
 
 export { UID as WANDER_UID };
@@ -330,9 +348,13 @@ export class Wanderer {
     if (r < 0.75) {
       const rows = this.sql.exec(
         "SELECT owner, x0, y0, x1, y1, ts FROM strokes WHERE hidden = 0 AND owner != ? AND ts > ? ORDER BY ts DESC LIMIT 300", UID, now - DAY).toArray();
-      for (let i = 0; i < 20 && rows.length; i++) {
+      for (let i = 0, looks = 0; i < 20 && looks < 8 && rows.length; i++) {
         const s = rows.splice(Math.floor(Math.random() * rows.length), 1)[0], x = (s.x0 + s.x1) / 2, y = (s.y0 + s.y1) / 2;
-        if (this.lastVisit(s.owner, x, y) < s.ts) return { kind: "visit", x, y, own: s.owner };
+        if (this.lastVisit(s.owner, x, y) >= s.ts) continue;
+        // 误点的小点不去看；旁边有同一个人的正经画，也要是没看过的
+        looks++;
+        const f = this.look(x, y, s.owner).focus;
+        if (f && this.lastVisit(s.owner, (f.b[0] + f.b[2]) / 2, (f.b[1] + f.b[3]) / 2) < f.ts) return { kind: "visit", x, y, own: s.owner };
       }
     }
     if (r < 0.85) {
@@ -341,7 +363,8 @@ export class Wanderer {
         const wk = w.randomWork(this.me, new Set(), null);
         if (!wk) break;
         const own = wk.key.slice(0, wk.key.lastIndexOf(":")), last = this.lastVisit(own, wk.x, wk.y, 2500);
-        if (!best || last < best.last) best = { kind: "visit", x: wk.x, y: wk.y, own, last };
+        if ((best && last >= best.last) || !this.look(wk.x, wk.y, own).focus) continue;
+        best = { kind: "visit", x: wk.x, y: wk.y, own, last };
         if (!last) break;
       }
       if (best && now - best.last > REST) return best;
@@ -372,10 +395,10 @@ export class Wanderer {
       else groups.push({ key, g: r.g, owner: r.owner, ai: r.ai, n: 1, ts: r.ts, b, rows: [r] });
     }
     const map = raster(rows.filter((r) => r.pts), x0, y0, LOOK, GRID);
-    // 离中心最近的那幅是「它来看的画」
+    // 这位作者离中心最近的那幅是「它来看的画」；随便走走时没有
     const dist = (o) => Math.hypot(Math.max(o.b[0] - cx, 0, cx - o.b[2]), Math.max(o.b[1] - cy, 0, cy - o.b[3]));
     groups.sort((a, b) => dist(a) - dist(b));
-    const focus = (own && groups.find((o) => o.owner.startsWith(own))) || groups.find((o) => o.owner !== UID) || groups[0] || null;
+    const focus = (own && groups.find((o) => o.owner.startsWith(own) && !trivial(o))) || null;
     const titles = new Map();
     for (const o of groups.slice(0, 14)) if (o.g) { const t = this.sql.exec("SELECT t FROM gtitle WHERE g = ?", o.g).toArray()[0]?.t; if (t) titles.set(o.g, t); }
     const gx = (v) => Math.max(0, Math.min(GRID - 1, Math.floor((v - x0) / cell)));
@@ -438,7 +461,7 @@ export class Wanderer {
     const draw = clean(j.draw, 160);
     if (!draw) return null;
     return {
-      see: clean(j.see, 80), thought: clean(j.thought, 120), title: clean(j.title, 16) || draw.slice(0, 16), draw, letter: cleanLetter(j.letter),
+      see: plain(clean(j.see, 80)), thought: plain(clean(j.thought, 120)), title: clean(j.title, 16) || draw.slice(0, 16), draw, letter: plain(cleanLetter(j.letter)),
       side: ["right", "left", "below", "above"].includes(j.side) ? j.side : "right",
     };
   }
