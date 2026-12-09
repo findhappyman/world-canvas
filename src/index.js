@@ -261,6 +261,9 @@ export class World extends DurableObject {
         const r = m.r;
         if (!Array.isArray(r) || r.length !== 4 || r.some((v) => num(v, -1e9, 1e9) === null)) return;
         me.view = r;
+        // 手机上只看不画的人没有光标，就用屏幕中心当作 ta 的位置，「去看看」才找得到
+        const c = Array.isArray(m.c) ? m.c : [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2];
+        if (num(c[0], -1e9, 1e9) !== null && num(c[1], -1e9, 1e9) !== null) { me.x = c[0]; me.y = c[1]; me.pos = true; }
         ws.serializeAttachment(me);
         break;
       }
@@ -411,16 +414,22 @@ export class World extends DurableObject {
         break;
       }
       case "who": {
-        const list = [];
+        // 和在线人数同一个算法：一个人开多个标签页只算一次（留最近有动静的），自己的其他标签页不算
+        const who = (o) => o.uid || o.iph, best = new Map(), list = [];
         for (const [o, om] of this.meta) {
-          if (o === ws || !om.pos || !this.alive(o, now)) continue;
-          if (me.uid && om.uid === me.uid) continue; // 自己的其他标签页
+          if (o === ws || !om.n || !om.pos || who(om) === who(me) || !this.alive(o, now)) continue;
+          const b = best.get(who(om));
+          if (!b || this.lastSeen(o) > this.lastSeen(b)) best.set(who(om), o);
+        }
+        for (const o of best.values()) {
+          const om = this.meta.get(o);
           list.push({ id: om.id, n: om.n, h: om.h, x: om.x, y: om.y, d: om.drew || 0, a: om.drew ? now - om.drew : -1 });
         }
         const wa = this.wander.whoEntry();
         if (wa) list.push(wa);
         list.sort((a, b) => b.d - a.d); // 正在画的人排前面
         list.length = Math.min(list.length, 50);
+        ws.send(JSON.stringify({ t: "n", n: this.online() })); // 对方可能刚离开，顺便把按钮上的人数更新掉
         ws.send(JSON.stringify({ t: "who", list }));
         break;
       }

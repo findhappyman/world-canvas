@@ -449,7 +449,7 @@
     const cx0 = Math.floor((v.x - hw) / CHUNK) - 1, cy0 = Math.floor((v.y - hh) / CHUNK) - 1;
     const cx1 = Math.floor((v.x + hw) / CHUNK) + 1, cy1 = Math.floor((v.y + hh) / CHUNK) + 1;
     if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 400) return; // 缩得极小时不加载，避免一次请求太多
-    send({ t: 'view', r: [cx0 * CHUNK, cy0 * CHUNK, (cx1 + 1) * CHUNK, (cy1 + 1) * CHUNK] });
+    send({ t: 'view', r: [cx0 * CHUNK, cy0 * CHUNK, (cx1 + 1) * CHUNK, (cy1 + 1) * CHUNK], c: [r2(v.x), r2(v.y)] });
     if (!keep) for (const k of [...loaded]) {
       const [cx, cy] = k.split(',').map(Number);
       if (cx < cx0 || cx > cx1 || cy < cy0 || cy > cy1) unloadChunk(k);
@@ -592,14 +592,14 @@
           for (const k of [...live.keys()]) if (k.startsWith(m.id + ':')) live.delete(k);
           dirty = true; break;
         case 'who': {
-          if (!m.list.length) { toast('现在只有你一个人，把链接分享给朋友吧'); break; }
+          if (!m.list.length) { toast('现在只剩你一个人了，把链接分享给朋友吧'); break; }
           // 隔一会儿再点就从最近在画的人开始；连点就依次换人
           if (performance.now() - whoAt > 15000) whoIdx = -1;
           whoAt = performance.now();
           whoIdx = (whoIdx + 1) % m.list.length;
           const p = m.list[whoIdx];
           flyTo(p.x, p.y, Math.max(view.z, 0.6));
-          toast(p.a >= 0 && p.a < 20000 ? `飞到 ${p.n} 身边，ta 正在画` : `飞到 ${p.n} 身边`);
+          toast(p.a >= 0 && p.a < 20000 ? `飞到 ${p.n} 身边，ta 正在画` : `飞到 ${p.n} 身边，ta 在看这一带`);
           break;
         }
         case 'busy': {
