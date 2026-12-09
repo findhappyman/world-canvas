@@ -448,7 +448,7 @@
     const hw = W / 2 / v.z, hh = H / 2 / v.z;
     const cx0 = Math.floor((v.x - hw) / CHUNK) - 1, cy0 = Math.floor((v.y - hh) / CHUNK) - 1;
     const cx1 = Math.floor((v.x + hw) / CHUNK) + 1, cy1 = Math.floor((v.y + hh) / CHUNK) + 1;
-    if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 400) return; // 缩得极小时不加载，避免一次请求太多
+    if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 400) { send({ t: 'view', c: [r2(v.x), r2(v.y)] }); return; } // 缩得极小时不加载，避免一次请求太多；只报一下位置
     send({ t: 'view', r: [cx0 * CHUNK, cy0 * CHUNK, (cx1 + 1) * CHUNK, (cy1 + 1) * CHUNK], c: [r2(v.x), r2(v.y)] });
     if (!keep) for (const k of [...loaded]) {
       const [cx, cy] = k.split(',').map(Number);
@@ -592,7 +592,7 @@
           for (const k of [...live.keys()]) if (k.startsWith(m.id + ':')) live.delete(k);
           dirty = true; break;
         case 'who': {
-          if (!m.list.length) { toast('现在只剩你一个人了，把链接分享给朋友吧'); break; }
+          if (!m.list.length) { toast(m.n > 1 ? '还不知道对方在哪儿，过一会儿再点点看' : '现在只剩你一个人了，把链接分享给朋友吧'); break; }
           // 隔一会儿再点就从最近在画的人开始；连点就依次换人
           if (performance.now() - whoAt > 15000) whoIdx = -1;
           whoAt = performance.now();
