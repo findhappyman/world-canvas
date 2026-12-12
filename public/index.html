@@ -232,7 +232,7 @@
 </div>
 
 <div id="more" class="card" hidden role="menu">
-  <button id="btnWander" role="menuitem" hidden>🎨 AI 画家小游<small>看它自己在画布上逛、想、画</small></button>
+  <button id="btnWander" role="menuitem" hidden>🎨 AI 画家小游<small>看它在自己的画室里想、画</small></button>
   <button id="btnAgent" role="menuitem">🤖 接入我的 Agent<small>让 Claude、ChatGPT 等 AI 助手来画</small></button>
   <button id="btnFlag" role="menuitem">🚩 举报乱涂<small>点一下乱涂的笔画，把它藏起来</small></button>
 </div>
@@ -1260,8 +1260,8 @@
   function waStatus(s) {
     if (!s) return '连接中…';
     const sec = Math.max(0, Math.floor((Date.now() - (s.t0 || Date.now())) / 1000));
-    if (s.st === 'walk') return s.kind === 'drift' ? '正在往空白的地方溜达…' : '正在去看一幅别人的画…';
-    if (s.st === 'think') return `在看周围，想想画什么… ${sec} 秒`;
+    if (s.st === 'walk') return s.kind === 'studio' ? '正在走回自己的画室…' : s.kind === 'drift' ? '正在往空白的地方溜达…' : '正在去看一幅别人的画…';
+    if (s.st === 'think') return `在想今天画什么… ${sec} 秒`;
     if (s.st === 'draw') return `正在画「${s.title || '…'}」 · ${sec} 秒`;
     if (!s.on) return '还没开工';
     if (s.paused) return '暂停中';
@@ -1285,12 +1285,13 @@
     now.append(st);
     if (live && s.see) now.append(el('div', 'see', '👀 ' + s.see));
     if (live && s.thought) now.append(el('div', 'th', '💭 ' + s.thought));
-    if (!live) now.append(el('div', 'see', '它会自己挑地方：去看看别人刚画的画，在旁边的空白处添一幅；有时也去空地上随便画画。'));
+    if (!live) now.append(el('div', 'see', '它在远离大家的地方有一间自己的画室，每隔一阵子回去画一幅自己想画的画，不会碰任何人的画。'));
     const acts = el('div', 'acts');
     if (live) {
       acts.append(btn('飞过去看', 'go', () => { follow = false; waFollow(); renderWatch(); }));
       acts.append(btn(follow ? '✓ 跟着它' : '跟着它', follow ? 'on' : '', () => { follow = !follow; if (follow) waFollow(); renderWatch(); }));
     }
+    if (s.home && !live) acts.append(btn('去它的画室', 'go', () => { follow = false; flyTo(s.home[0], s.home[1], clamp(Math.min(W, H) / 3600, MINZ, 1)); }));
     if (letters.length) acts.append(btn(`✉️ 写给你的信 ${letters.length}`, '', () => openLetter(letters.length - 1)));
     if (isAdmin) {
       acts.append(btn('现在就出发', '', () => { send({ t: 'wander', op: 'now' }); toast('小游出门了'); }));
@@ -1313,7 +1314,7 @@
       if (d.thought) info.append(el('div', 'th', '💭 ' + d.thought));
       if (d.see && d.why !== 'err') info.append(el('div', '', '👀 ' + d.see));
       if (d.see && d.why === 'err' && isAdmin) info.append(el('div', '', '原因：' + d.see));
-      info.append(el('div', '', `${ago(Date.now() - d.ts)} · ${d.kind === 'drift' ? '在空白处' : '在别人的画旁边'} · 用了 ${Math.round(d.ms / 1000)} 秒`));
+      info.append(el('div', '', `${ago(Date.now() - d.ts)} · ${d.kind === 'studio' ? '在画室' : d.kind === 'drift' ? '在空白处' : '在别人的画旁边'} · 用了 ${Math.round(d.ms / 1000)} 秒`));
       row.append(info);
       if (ok) {
         row.append(btn('看看', '', () => { follow = false; ghosts = []; flyTo(d.x + d.s / 2, d.y + d.s / 2, clamp(Math.min(W, H) * 0.5 / Math.max(d.s * 2, 600), MINZ, 2)); }));
