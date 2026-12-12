@@ -16,7 +16,7 @@
     font: 14px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
     overscroll-behavior: none; user-select: none; -webkit-user-select: none; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
-  canvas.hand { cursor: grab; } canvas.flag { cursor: pointer; } canvas.grabbing { cursor: grabbing; }
+  canvas.hand { cursor: grab; } canvas.flag { cursor: pointer; } canvas.erase { cursor: none; } canvas.grabbing { cursor: grabbing; }
 
   .card { background: var(--card); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
     border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); }
@@ -34,6 +34,8 @@
     display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; max-width: 60vw; }
   #nav button { padding: 9px 13px; font-size: 13px; font-weight: 550; white-space: nowrap; }
   #nav button:hover { background: #fff; }
+  #nav #btnAgent { background: var(--ink); color: #fff; }
+  #nav #btnAgent:hover { background: #33302b; }
   #nav b.echo { display: inline-block; min-width: 17px; height: 17px; margin-left: 5px; padding: 0 5px; border-radius: 9px;
     background: #e5484d; color: #fff; font-size: 11px; line-height: 17px; text-align: center; vertical-align: 1px; }
   #nav b.echo[hidden] { display: none; }
@@ -134,6 +136,7 @@
   #more[hidden] { display: none; }
   #more button { text-align: left; padding: 10px 12px; border-radius: 9px; font-size: 13px; white-space: nowrap; }
   #more button:hover { background: rgba(0,0,0,.05); }
+  #btnAgentM { display: none; }
   #more button small { display: block; color: var(--muted); font-size: 11px; margin-top: 1px; }
   #flagOn { position: fixed; left: 50%; top: max(12px, env(safe-area-inset-top)); transform: translateX(-50%); z-index: 3;
     padding: 8px 14px; font-size: 13px; font-weight: 600; background: #fff1f1; border-color: #f3c4c5; color: #b4282d; white-space: nowrap; }
@@ -148,6 +151,9 @@
   #agent .copy { display: flex; gap: 6px; }
   #agent code, #agent pre { font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; background: #fff; border: 1px solid var(--line);
     border-radius: 8px; padding: 7px 9px; overflow-x: auto; white-space: pre; flex: 1; min-width: 0; margin: 0; }
+  #agent .mcp code { font-size: 13px; padding: 10px 11px; white-space: normal; word-break: break-all; }
+  #agent .mcp code i { color: var(--muted); font-style: normal; }
+  #agent .mcp button.cp { padding: 0 14px; font-size: 13px; }
   #agent button.cp { flex: none; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: #fff; font-size: 12px; font-weight: 600; }
   #agent .acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; flex-wrap: wrap; }
   #agent .acts button { padding: 8px 14px; border-radius: 10px; font-weight: 600; border: 1px solid var(--line); background: #fff; }
@@ -179,6 +185,8 @@
 
   @media (max-width: 560px) {
     #nav button span.l { display: none; }
+    /* 手机上导航一行放不下，Agent 入口在「···」里也放一个 */
+    #more #btnAgentM { display: block; }
     #brand h1 { font-size: 14px; }
     #zoom { display: none; }
     .sw { width: 24px; height: 24px; }
@@ -186,7 +194,7 @@
     #bar { flex-wrap: wrap; justify-content: center; row-gap: 2px; width: calc(100vw - 24px); }
     #colors { order: -1; flex: 1 0 100%; justify-content: center; }
     #bar > .sep:first-of-type { display: none; }
-    /* 手机上左上角只留一行：名字；坐标藏起来，Agent 入口在「···」里 */
+    /* 手机上左上角只留一行：名字；坐标藏起来 */
     #brand { display: flex; align-items: center; gap: 10px; padding: 8px 12px; }
     #brand .sub { display: none; }
     #me { margin-top: 0; }
@@ -227,13 +235,14 @@
   <button id="btnRandom" class="card" title="随机飞到别人的一幅作品 (R)"><span class="l">随便</span>逛逛</button>
   <button id="btnEmpty" class="card" title="找一块没人画过的地方">找空地</button>
   <button id="btnShare" class="card" title="复制当前位置的链接">分享<span class="l">位置</span></button>
+  <button id="btnAgent" class="card" title="把 MCP 地址给你的 AI 助手，让它来画">🤖 接入 Agent</button>
   <button id="btnMod" class="card" hidden title="查看被处罚的人，恢复误伤">管理</button>
   <button id="btnMore" class="card" title="更多" aria-label="更多" aria-haspopup="true" aria-expanded="false">···</button>
 </div>
 
 <div id="more" class="card" hidden role="menu">
+  <button id="btnAgentM" role="menuitem">🤖 接入 Agent<small>把 MCP 地址给你的 AI 助手，让它来画</small></button>
   <button id="btnWander" role="menuitem" hidden>🎨 AI 画家小游<small>看它在自己的画室里想、画</small></button>
-  <button id="btnAgent" role="menuitem">🤖 接入我的 Agent<small>让 Claude、ChatGPT 等 AI 助手来画</small></button>
   <button id="btnFlag" role="menuitem">🚩 举报乱涂<small>点一下乱涂的笔画，把它藏起来</small></button>
 </div>
 <button id="flagOn" class="card" hidden>🚩 举报模式：点一下乱涂的笔画 · 点这里退出</button>
@@ -252,6 +261,9 @@
   </button>
   <button class="tool" id="tHand" aria-pressed="false" title="移动 (H 或按住空格)" aria-label="移动">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-4 0v5"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.3l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15"/></svg>
+  </button>
+  <button class="tool" id="tErase" aria-pressed="false" title="橡皮擦：只擦得掉你自己画的笔画 (E)" aria-label="橡皮擦">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 21h13"/><path d="M5.6 15.4l8.5-8.5a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L12 19H8.4l-2.8-2.8a.6.6 0 0 1 0-.8z"/><path d="M9.5 11.5l5 5"/></svg>
   </button>
   <div class="sep"></div>
   <div id="colors"></div>
@@ -283,11 +295,12 @@
 
 <div id="agent" class="card" hidden>
   <h2>🤖 接入你的 Agent</h2>
-  <p>把下面的地址加到 Claude、ChatGPT 等支持 MCP 的 AI 助手里，它就能以「<span id="agName"></span> 的 Agent」的身份来画布上找空地、看看别人画了什么、自己画一幅。</p>
-  <p>它画的内容算在你名下，被举报处罚也会算到你身上。只能画在空白处，每小时最多 10 幅。</p>
+  <p>任何支持 MCP 的 AI 助手或 Agent 都能来画：Claude、ChatGPT、Cursor、Codex、Gemini CLI……把下面的 MCP 地址填进它的「MCP 服务器」或「自定义连接器」就行。它会以「<span id="agName"></span> 的 Agent」的身份来找空地、看看别人画了什么、自己画一幅。</p>
+  <div class="field mcp"><b>MCP 地址</b><div class="copy"><code id="agMcp"></code></div></div>
   <div id="agBody">
-    <div class="acts" style="justify-content:flex-start"><button class="go" id="agGen">生成我的接入地址</button></div>
+    <div class="acts" style="justify-content:flex-start"><button class="go" id="agGen">生成我的 MCP 地址</button></div>
   </div>
+  <p>它画的内容算在你名下，被举报处罚也会算到你身上。只能画在空白处，每小时最多 10 幅。</p>
   <div class="acts"><button id="agOff" hidden>停用</button><button id="agClose">关闭</button></div>
 </div>
 
@@ -395,6 +408,7 @@
   const pending = new Map();   // 我画完、等服务器确认的笔画 sid -> stroke
   const live = new Map();      // 别人正在画的 "from:sid" -> {c,w,p}
   const peers = new Map();     // id -> {x,y,tx,ty,n,h,seen}
+  let lastErase = null;        // 最近一次擦除记下的笔画（擦完松手后服务器的回复可能晚到）
   const myStack = [];          // 我本次会话画的笔画，每项是一组 id（AI 画的一整幅算一组），用于撤销
 
   function bboxOf(p, pad) {
@@ -509,12 +523,23 @@
           break;
         case 'n': setCount(m.n); break;
         case 'strokes': for (const s of m.s) addStroke(s); break;
+        case 'erased': {
+          // 自己擦掉的笔画先记下来，撤销时可以画回去
+          const grp = lastErase;
+          if (!grp) break;
+          for (const id of m.ids) { const s = strokes.get(id); if (s) grp.push({ c: s.c, w: s.w, p: s.p }); }
+          if (grp.length && myStack[myStack.length - 1] !== grp) { myStack.push(grp); if (myStack.length > 200) myStack.shift(); }
+          lastErase = grp;
+          break;
+        }
         case 'stroke':
           if (m.g) { const f = frames.get(m.g); if (f) f.drawing = true; if (aiJob && m.from === me.id) aiJob.drawing = true; }
           if (m.from === me.id) {
+            const ps = pending.get(m.sid);
             pending.delete(m.sid);
             const top = myStack[myStack.length - 1];
-            if (m.g && top && top.g === m.g) top.push(m.s.id);
+            if (ps && ps.grp) { if (!ps.grp.length) { myStack.push(ps.grp); if (myStack.length > 200) myStack.shift(); } ps.grp.push(m.s.id); }
+            else if (m.g && top && top.g === m.g) top.push(m.s.id);
             else { const e = [m.s.id]; e.g = m.g; myStack.push(e); if (myStack.length > 200) myStack.shift(); }
           }
           else live.delete(m.from + ':' + m.sid);
@@ -715,8 +740,8 @@
   $('modClose').onclick = () => { $('mod').hidden = true; ghosts = []; dirty = true; };
 
   // 找到屏幕坐标下最上层的笔画（举报用）
-  function hitStroke(sx, sy) {
-    const [x, y] = s2w(sx, sy), tol = 8 / view.z;
+  function hitStroke(sx, sy, px = 8) {
+    const [x, y] = s2w(sx, sy), tol = px / view.z;
     let best = null;
     for (const s of strokes.values()) {
       const r = s.w / 2 + tol;
@@ -844,6 +869,14 @@
     }
     if (aiJob || frames.size) dirty = true;
 
+    // 橡皮擦的圈
+    if (tool === 'erase' && erHover) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.beginPath(); ctx.arc(erHover[0], erHover[1], erR(), 0, 6.2832);
+      ctx.fillStyle = er ? 'rgba(229,72,77,.12)' : 'rgba(255,255,255,.5)'; ctx.fill();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = er ? '#e5484d' : '#6b6358'; ctx.stroke();
+    }
+
     // 别人的光标
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.font = '600 12px -apple-system, "PingFang SC", sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
@@ -869,12 +902,17 @@
   function startStroke(e) {
     const [x, y] = s2w(e.clientX, e.clientY);
     cur = { sid: rid(8), c: color, w: r2(Math.max(0.2, size / view.z)), p: [r2(x), r2(y)], sent: 0, lx: e.clientX, ly: e.clientY,
-      hold: e.pointerType === 'touch' ? performance.now() + 150 : 0 };
+      hold: e.pointerType === 'touch' ? performance.now() + 150 : 0,
+      fx: e.clientX, fy: e.clientY, k: SMOOTH[e.pointerType] || 0.55 };
     gesture = { type: 'draw' };
     dirty = true;
   }
+  // 线条平滑：笔尖跟着手指"拖"一点点走（指数平滑），手抖和锯齿会被抹平；手指比鼠标抖，平滑得多一些
+  const SMOOTH = { touch: 0.35, mouse: 0.55, pen: 0.7 };
   function addPoint(sx, sy) {
     if (!cur) return;
+    cur.rx = sx; cur.ry = sy;
+    const k = cur.k; sx = cur.fx += (sx - cur.fx) * k; sy = cur.fy += (sy - cur.fy) * k;
     if (Math.hypot(sx - cur.lx, sy - cur.ly) < 1.5) return;
     cur.lx = sx; cur.ly = sy;
     const [x, y] = s2w(sx, sy);
@@ -893,6 +931,8 @@
   setInterval(flushLive, 60);
   function finishStroke() {
     if (!cur) return;
+    // 收笔：平滑会让笔尖略落后于手指，补上手指抬起的那一点
+    if (cur.rx !== undefined && Math.hypot(cur.rx - cur.lx, cur.ry - cur.ly) >= 1.5) { const [x, y] = s2w(cur.rx, cur.ry); cur.p.push(r2(x), r2(y)); }
     const s = cur; cur = null;
     if (s.p.length === 2) s.p.push(s.p[0], s.p[1]);
     pending.set(s.sid, s);
@@ -904,6 +944,54 @@
     if (cur.sent) send({ t: 'cancel', sid: cur.sid });
     cur = null; dirty = true;
   }
+
+  // ---------- 橡皮擦：碰到哪笔擦哪笔，只对自己画的有效（服务器检查归属） ----------
+  let er = null, erHover = null;
+  const erR = () => Math.max(6, size * 1.1);   // 屏幕上的半径（像素）
+  function startErase(e) {
+    er = { p: [], sent: 0, hit: new Set(), grp: Object.assign([], { erase: true }), lx: -1e9, ly: -1e9 };
+    lastErase = er.grp;
+    gesture = { type: 'erase' };
+    erHover = [e.clientX, e.clientY];
+    erasePoint(e.clientX, e.clientY);
+  }
+  function erasePoint(sx, sy) {
+    if (!er) return;
+    erHover = [sx, sy]; dirty = true;
+    if (Math.hypot(sx - er.lx, sy - er.ly) < 3) return;
+    er.lx = sx; er.ly = sy;
+    const [x, y] = s2w(sx, sy);
+    er.p.push(r2(x), r2(y));
+    const s = hitStroke(sx, sy, erR());
+    if (s) er.hit.add(s.id);
+    if (er.p.length - er.sent >= 40) flushErase();
+  }
+  function flushErase() {
+    if (!er || er.p.length <= er.sent) return;
+    // 每段带上前一个点，线段才连得上
+    const from = Math.max(0, er.sent - 2);
+    send({ t: 'erase', r: r2(clamp(erR() / view.z, 0.5, 80)), p: er.p.slice(from) });
+    er.sent = er.p.length;
+  }
+  setInterval(flushErase, 80);
+  function finishErase() {
+    if (!er) return;
+    flushErase();
+    const e = er; er = null;
+    // 擦到了笔画但一笔都没擦掉：说明碰到的都是别人的画
+    setTimeout(() => {
+      if (e.hit.size && !e.grp.length && [...e.hit].every((id) => strokes.has(id))) toast('橡皮擦只擦得掉你自己画的笔画');
+    }, 700);
+  }
+  function eraseUndo(grp) {
+    for (const o of grp) {
+      const s = { sid: rid(8), c: o.c, w: o.w, p: o.p.slice(), grp: restoreGrp };
+      pending.set(s.sid, s);
+      send({ t: 'end', sid: s.sid, c: s.c, w: s.w, p: s.p });
+    }
+    dirty = true;
+  }
+  let restoreGrp = null;
 
   let lastCur = 0;
   function sendCursor(sx, sy) {
@@ -920,7 +1008,7 @@
     fly = null;
     if (follow) { follow = false; renderWatch(); } // 自己动了画布就不再跟着小游
     if (pts.size === 2) {
-      cancelStroke();
+      cancelStroke(); if (er) finishErase();
       const [a, b] = [...pts.values()];
       gesture = { type: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
       return;
@@ -929,6 +1017,8 @@
     if (tool === 'hand' || space || e.button === 1 || e.button === 2) {
       gesture = { type: 'pan', lx: e.clientX, ly: e.clientY };
       cv.classList.add('grabbing');
+    } else if (e.button === 0 && tool === 'erase') {
+      startErase(e);
     } else if (e.button === 0 && tool === 'flag') {
       pts.delete(e.pointerId);
       flagAt(e.clientX, e.clientY);
@@ -943,6 +1033,7 @@
     const pt = pts.get(e.pointerId);
     if (pt) { pt.x = e.clientX; pt.y = e.clientY; }
     if (e.pointerType !== 'touch' || pt) sendCursor(e.clientX, e.clientY);
+    if (tool === 'erase') { erHover = e.pointerType === 'touch' && !pt ? null : [e.clientX, e.clientY]; dirty = true; }
     if (!gesture || !pt) return;
     if (gesture.type === 'pinch' && pts.size >= 2) {
       const [a, b] = [...pts.values()];
@@ -958,13 +1049,19 @@
       const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
       if (evs && evs.length) for (const ev of evs) addPoint(ev.clientX, ev.clientY);
       else addPoint(e.clientX, e.clientY);
+    } else if (gesture.type === 'erase') {
+      const evs = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
+      if (evs && evs.length) for (const ev of evs) erasePoint(ev.clientX, ev.clientY);
+      else erasePoint(e.clientX, e.clientY);
     }
   });
+  cv.addEventListener('pointerleave', () => { if (erHover) { erHover = null; dirty = true; } });
   function up(e) {
     if (!pts.has(e.pointerId)) return;
     pts.delete(e.pointerId);
     if (!gesture) return;
     if (gesture.type === 'draw') { finishStroke(); gesture = null; }
+    else if (gesture.type === 'erase') { finishErase(); gesture = null; if (e.pointerType === 'touch') erHover = null; }
     else if (gesture.type === 'pan') { gesture = null; cv.classList.remove('grabbing'); }
     else if (gesture.type === 'pinch' && pts.size === 1) { const [r] = [...pts.values()]; gesture = { type: 'pan', lx: r.x, ly: r.y }; }
     else if (pts.size < 2) gesture = pts.size ? { type: 'wait' } : null;
@@ -989,6 +1086,9 @@
     tool = t;
     $('tPen').setAttribute('aria-pressed', t === 'pen');
     $('tHand').setAttribute('aria-pressed', t === 'hand');
+    $('tErase').setAttribute('aria-pressed', t === 'erase');
+    cv.classList.toggle('erase', t === 'erase');
+    dirty = true;
     $('flagOn').hidden = t !== 'flag';
     cv.classList.toggle('hand', t === 'hand' || space);
     cv.classList.toggle('flag', t === 'flag');
@@ -996,6 +1096,13 @@
   function undo() {
     const ids = myStack.pop();
     if (!ids) { toast('没有可以撤销的笔画'); return; }
+    if (ids.erase) {
+      if (ids === lastErase) lastErase = null;
+      restoreGrp = [];
+      eraseUndo(ids);
+      toast(`把擦掉的 ${ids.length} 笔画回来了`);
+      return;
+    }
     for (const id of ids) send({ t: 'undo', id });
     if (ids.g) toast('撤掉了 AI 画的这一整幅');
   }
@@ -1006,6 +1113,7 @@
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
     else if (e.key === 'b' || e.key === 'B') setTool('pen');
     else if (e.key === 'h' || e.key === 'H') setTool('hand');
+    else if ((e.key === 'e' || e.key === 'E') && !e.metaKey && !e.ctrlKey) setTool('erase');
     else if ((e.key === 'r' || e.key === 'R') && !e.metaKey && !e.ctrlKey) $('btnRandom').click();
     else if ((e.key === 'm' || e.key === 'M') && !e.metaKey && !e.ctrlKey) $('btnMine').click();
   });
@@ -1028,6 +1136,7 @@
   });
   $('tPen').onclick = () => setTool('pen');
   $('tHand').onclick = () => setTool('hand');
+  $('tErase').onclick = () => setTool(tool === 'erase' ? 'pen' : 'erase');
   $('flagOn').onclick = () => setTool('pen');
   const more = $('more');
   function moreOpen(open) {
@@ -1234,18 +1343,14 @@
   function renderAgent(m) {
     const body = $('agBody');
     if (m.why) { toast({ ban: '你被多人举报，24 小时内不能接入 Agent', quota: '今天生成次数太多了，明天再来', bad: '还没连上，稍等再试' }[m.why] || '生成失败', 4000); return; }
-    if (m.revoked) { body.textContent = ''; body.append(Object.assign(document.createElement('p'), { textContent: '已停用。之前给出的地址都失效了，需要时可以重新生成。' })); $('agOff').hidden = true; agentGenButton(); return; }
+    if (m.revoked) { agentPlaceholder(); body.textContent = ''; body.append(Object.assign(document.createElement('p'), { textContent: '已停用。之前给出的地址都失效了，需要时可以重新生成。' })); $('agOff').hidden = true; agentGenButton(); return; }
     const mcp = `${location.origin}/mcp/${m.key}`;
+    const old = $('agMcp').closest('.field'), f = field('MCP 地址', mcp);
+    f.classList.add('mcp'); f.querySelector('code').id = 'agMcp'; old.replaceWith(f);
     body.textContent = '';
     const warn = document.createElement('p'); warn.textContent = '⚠️ 这个地址只显示这一次，相当于你的画笔钥匙，不要公开分享。弄丢了就重新生成，旧的会立即失效。';
-    body.append(
-      warn,
-      field('MCP 地址（Claude / ChatGPT 的「自定义连接器」里填这个）', mcp),
-      field('Claude Code 一行命令', `claude mcp add --transport http world-canvas ${mcp}`),
-      field('直接调用 HTTP API（任何 Agent 或脚本）', `curl -H "Authorization: Bearer ${m.key}" ${location.origin}/api/blank`),
-    );
-    const doc = document.createElement('p'); doc.innerHTML = '接口说明见 <a href="/llms.txt" target="_blank" rel="noopener">/llms.txt</a>。接好后对你的助手说：「去无界画布找块空地，画一只晒太阳的猫」。';
-    body.append(doc);
+    const doc = document.createElement('p'); doc.innerHTML = '传输方式是 Streamable HTTP。接好后对你的助手说：「去无界画布找块空地，画一只晒太阳的猫」。不支持 MCP 的 Agent 也可以直接调 HTTP API，说明见 <a href="/llms.txt" target="_blank" rel="noopener">/llms.txt</a>。';
+    body.append(warn, doc);
     $('agOff').hidden = false;
   }
   function agentGenButton() {
@@ -1330,7 +1435,13 @@
   };
   $('waClose').onclick = () => { $('watch').hidden = true; follow = false; clearInterval(waTick); };
 
-  $('btnAgent').onclick = () => { moreOpen(false); $('agName').textContent = myName; $('agent').hidden = false; };
+  function agentPlaceholder() {
+    const c = $('agMcp'); c.textContent = location.origin + '/mcp/';
+    c.append(Object.assign(document.createElement('i'), { textContent: '<点下面的按钮生成你的钥匙>' }));
+    const btn = c.parentNode.querySelector('.cp'); if (btn) btn.remove();
+  }
+  agentPlaceholder();
+  $('btnAgent').onclick = $('btnAgentM').onclick = () => { moreOpen(false); $('agName').textContent = myName; $('agent').hidden = false; };
   $('agClose').onclick = () => { $('agent').hidden = true; };
   $('agOff').onclick = () => { if (confirm('停用后，你的 Agent 就不能再来画了。之前的地址全部失效。确定吗？')) send({ t: 'agentrevoke' }); };
 

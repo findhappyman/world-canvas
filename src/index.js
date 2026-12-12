@@ -76,6 +76,35 @@ function bbox(p, pad) {
   return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
 }
 
+// 点到线段距离的平方
+function ptSeg2(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+  const t = L ? Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / L)) : 0;
+  const x = ax + t * dx - px, y = ay + t * dy - py;
+  return x * x + y * y;
+}
+// 两条折线（[x,y,x,y…]）之间最近处是否小于 d
+function touches(a, b, d) {
+  const d2 = d * d;
+  const seg = (p, i) => (p.length === 2 ? [p[0], p[1], p[0], p[1]] : [p[i], p[i + 1], p[i + 2], p[i + 3]]);
+  const na = Math.max(1, a.length / 2 - 1), nb = Math.max(1, b.length / 2 - 1);
+  for (let i = 0; i < na; i++) {
+    const [ax, ay, bx, by] = seg(a, i * 2);
+    for (let j = 0; j < nb; j++) {
+      const [cx, cy, dx, dy] = seg(b, j * 2);
+      // 粗筛：两段的包围盒隔得比 d 还远就跳过
+      if (Math.min(ax, bx) - d > Math.max(cx, dx) || Math.max(ax, bx) + d < Math.min(cx, dx) ||
+          Math.min(ay, by) - d > Math.max(cy, dy) || Math.max(ay, by) + d < Math.min(cy, dy)) continue;
+      // 相交
+      const o = (px, py, qx, qy, rx, ry) => Math.sign((qx - px) * (ry - py) - (qy - py) * (rx - px));
+      if (o(ax, ay, bx, by, cx, cy) * o(ax, ay, bx, by, dx, dy) < 0 && o(cx, cy, dx, dy, ax, ay) * o(cx, cy, dx, dy, bx, by) < 0) return true;
+      if (ptSeg2(ax, ay, cx, cy, dx, dy) <= d2 || ptSeg2(bx, by, cx, cy, dx, dy) <= d2 ||
+          ptSeg2(cx, cy, ax, ay, bx, by) <= d2 || ptSeg2(dx, dy, ax, ay, bx, by) <= d2) return true;
+    }
+  }
+  return false;
+}
+
 export class World extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
@@ -316,6 +345,34 @@ export class World extends DurableObject {
         this.sql.exec("DELETE FROM chunks WHERE sid = ?", id);
         this.sql.exec("DELETE FROM strokes WHERE id = ?", id);
         this.relay(JSON.stringify({ t: "del", id }), [row.x0, row.y0, row.x1, row.y1], null, ws);
+        break;
+      }
+      case "erase": {
+        // 橡皮擦：只擦得掉自己（同一个 uid）画的笔画，碰到别人的画不起作用
+        const e = cleanPts(m.p, 400), r = num(m.r, 0.5, 80);
+        if (!me.uid || !e || r === null) return;
+        const b = bbox(e, r + MAX_W / 2);
+        const rows = this.sql.exec(`
+          SELECT DISTINCT s.id, s.w, s.p, s.x0, s.y0, s.x1, s.y1 FROM chunks k JOIN strokes s ON s.id = k.sid
+          WHERE k.cx BETWEEN ? AND ? AND k.cy BETWEEN ? AND ?
+            AND s.owner = ? AND s.hidden = 0
+            AND s.x1 >= ? AND s.x0 <= ? AND s.y1 >= ? AND s.y0 <= ?
+          LIMIT 500`,
+          Math.floor(b[0] / CHUNK), Math.floor(b[2] / CHUNK), Math.floor(b[1] / CHUNK), Math.floor(b[3] / CHUNK),
+          me.uid, b[0], b[2], b[1], b[3]).toArray();
+        const gone = [];
+        for (const row of rows) {
+          let q;
+          try { q = JSON.parse(row.p); } catch { continue; }
+          if (touches(e, q, r + row.w / 2)) gone.push(row);
+        }
+        if (!gone.length) return;
+        ws.send(JSON.stringify({ t: "erased", ids: gone.map((g) => g.id) }));
+        for (const g of gone) {
+          this.sql.exec("DELETE FROM chunks WHERE sid = ?", g.id);
+          this.sql.exec("DELETE FROM strokes WHERE id = ?", g.id);
+          this.relay(JSON.stringify({ t: "del", id: g.id }), [g.x0, g.y0, g.x1, g.y1], null, ws);
+        }
         break;
       }
       case "report": {
