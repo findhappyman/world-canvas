@@ -30,12 +30,15 @@
   #me i { width: 8px; height: 8px; border-radius: 50%; background: #bbb; display: inline-block; }
   #me b { color: var(--ink); font-weight: 600; text-decoration: underline dotted; text-underline-offset: 3px; }
 
-  #nav { position: fixed; right: max(12px, env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top));
-    display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; max-width: 60vw; }
-  #nav button { padding: 9px 13px; font-size: 13px; font-weight: 550; white-space: nowrap; }
-  #nav button:hover { background: #fff; }
-  #nav #btnAgent { background: var(--ink); color: #fff; }
-  #nav #btnAgent:hover { background: #33302b; }
+  /* 右上角：导航按钮 + 固定的「接入 Agent」「···」 */
+  #top { position: fixed; right: max(12px, env(safe-area-inset-right)); top: max(12px, env(safe-area-inset-top));
+    display: flex; gap: 8px; align-items: flex-start; }
+  #nav { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100vw - 430px); }
+  #corner { display: flex; gap: 8px; flex: none; }
+  #top button { padding: 9px 13px; font-size: 13px; font-weight: 550; white-space: nowrap; }
+  #top button:hover { background: #fff; }
+  #top #btnAgent { background: var(--ink); color: #fff; }
+  #top #btnAgent:hover { background: #33302b; }
   #nav b.echo { display: inline-block; min-width: 17px; height: 17px; margin-left: 5px; padding: 0 5px; border-radius: 9px;
     background: #e5484d; color: #fff; font-size: 11px; line-height: 17px; text-align: center; vertical-align: 1px; }
   #nav b.echo[hidden] { display: none; }
@@ -131,12 +134,11 @@
     background: linear-gradient(135deg, #7b61ff, #e5559b); box-shadow: 0 2px 10px rgba(123,97,255,.35); margin-right: 2px; }
   #tAI:hover { filter: brightness(1.06); background: linear-gradient(135deg, #7b61ff, #e5559b); }
   #tAI[aria-pressed="true"] { background: linear-gradient(135deg, #5a3fe0, #c93d80); box-shadow: 0 0 0 2px #fff, 0 0 0 4px #7b61ff; }
-  #btnMore { padding: 9px 12px; font-weight: 700; letter-spacing: .08em; }
+  #top #btnMore { padding: 9px 12px; font-weight: 700; letter-spacing: .08em; }
   #more { position: fixed; z-index: 4; padding: 6px; display: flex; flex-direction: column; min-width: 190px; }
   #more[hidden] { display: none; }
   #more button { text-align: left; padding: 10px 12px; border-radius: 9px; font-size: 13px; white-space: nowrap; }
   #more button:hover { background: rgba(0,0,0,.05); }
-  #btnAgentM { display: none; }
   #more button small { display: block; color: var(--muted); font-size: 11px; margin-top: 1px; }
   #flagOn { position: fixed; left: 50%; top: max(12px, env(safe-area-inset-top)); transform: translateX(-50%); z-index: 3;
     padding: 8px 14px; font-size: 13px; font-weight: 600; background: #fff1f1; border-color: #f3c4c5; color: #b4282d; white-space: nowrap; }
@@ -184,9 +186,7 @@
   #toast.on { opacity: 1; transform: translate(-50%, 0); }
 
   @media (max-width: 560px) {
-    #nav button span.l { display: none; }
-    /* 手机上导航一行放不下，Agent 入口在「···」里也放一个 */
-    #more #btnAgentM { display: block; }
+    #top button span.l { display: none; }
     #brand h1 { font-size: 14px; }
     #zoom { display: none; }
     .sw { width: 24px; height: 24px; }
@@ -198,15 +198,26 @@
     #brand { display: flex; align-items: center; gap: 10px; padding: 8px 12px; }
     #brand .sub { display: none; }
     #me { margin-top: 0; }
-    /* 「···」和名字同一行，放右上角 */
-    #btnMore { position: fixed; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); padding: 8px 12px; }
+    /* 名字太长时截断，给右上角的「Agent」「···」留位置 */
+    #brand { max-width: calc(100vw - 170px); }
+    #brand h1, #me { white-space: nowrap; flex: none; }
+    #me b { display: inline-block; max-width: 5.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+    /* 「Agent」「···」和名字同一行，放右上角 */
+    #corner { gap: 6px; }
+    #top #corner button { padding: 8px 12px; }
     /* 导航按钮放在名字下面一行，放不下就横向滑动；留出上下边距，免得阴影被裁成一条底色 */
-    #nav { top: calc(max(12px, env(safe-area-inset-top)) + 38px); left: 0; right: 0; max-width: none; justify-content: flex-start;
+    #nav { position: fixed; top: calc(max(12px, env(safe-area-inset-top)) + 38px); left: 0; right: 0; max-width: none; justify-content: flex-start;
       flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 6px max(12px, env(safe-area-inset-right)) 12px max(12px, env(safe-area-inset-left)); gap: 6px; }
     #nav::-webkit-scrollbar { display: none; }
     #nav { pointer-events: none; }
-    #nav button { flex: none; padding: 8px 12px; pointer-events: auto; }
+    #top #nav button { flex: none; padding: 8px 12px; pointer-events: auto; }
     #nav .card { box-shadow: 0 2px 8px rgba(30,25,15,.08), 0 1px 2px rgba(30,25,15,.06); }
+    /* 窄屏：去掉「· 去看看」、按钮收窄，让一排按钮不被切掉 */
+    @media (max-width: 400px) {
+      #online .go { display: none; }
+      #top #nav button { padding: 8px 10px; }
+      #nav { gap: 5px; }
+    }
     #flagOn { top: calc(max(12px, env(safe-area-inset-top)) + 96px); }
     #mod { top: calc(max(12px, env(safe-area-inset-top)) + 96px); max-height: calc(100vh - 240px); }
     #watch { top: calc(max(12px, env(safe-area-inset-top)) + 96px); max-height: 46vh; }
@@ -229,19 +240,22 @@
   <button id="me" title="点击改名"><i></i>你是 <b id="myname"></b></button>
 </div>
 
+<div id="top">
 <div id="nav">
   <button id="online" class="card off" title="飞到一位在线的人身边"><span class="dot"></span><span id="count">连接中…</span></button>
   <button id="btnMine" class="card" title="回到我画过的地方，再点一次看上一幅 (M)">我的画<b class="echo" id="echoN" hidden></b></button>
   <button id="btnRandom" class="card" title="随机飞到别人的一幅作品 (R)"><span class="l">随便</span>逛逛</button>
   <button id="btnEmpty" class="card" title="找一块没人画过的地方">找空地</button>
   <button id="btnShare" class="card" title="复制当前位置的链接">分享<span class="l">位置</span></button>
-  <button id="btnAgent" class="card" title="把 MCP 地址给你的 AI 助手，让它来画">🤖 接入 Agent</button>
   <button id="btnMod" class="card" hidden title="查看被处罚的人，恢复误伤">管理</button>
+</div>
+<div id="corner">
+  <button id="btnAgent" class="card" title="把 MCP 地址给你的 AI 助手，让它来画">🤖 <span class="l">接入 </span>Agent</button>
   <button id="btnMore" class="card" title="更多" aria-label="更多" aria-haspopup="true" aria-expanded="false">···</button>
+</div>
 </div>
 
 <div id="more" class="card" hidden role="menu">
-  <button id="btnAgentM" role="menuitem">🤖 接入 Agent<small>把 MCP 地址给你的 AI 助手，让它来画</small></button>
   <button id="btnWander" role="menuitem" hidden>🎨 AI 画家小游<small>看它在自己的画室里想、画</small></button>
   <button id="btnFlag" role="menuitem">🚩 举报乱涂<small>点一下乱涂的笔画，把它藏起来</small></button>
 </div>
@@ -1441,7 +1455,7 @@
     const btn = c.parentNode.querySelector('.cp'); if (btn) btn.remove();
   }
   agentPlaceholder();
-  $('btnAgent').onclick = $('btnAgentM').onclick = () => { moreOpen(false); $('agName').textContent = myName; $('agent').hidden = false; };
+  $('btnAgent').onclick = () => { moreOpen(false); $('agName').textContent = myName; $('agent').hidden = false; };
   $('agClose').onclick = () => { $('agent').hidden = true; };
   $('agOff').onclick = () => { if (confirm('停用后，你的 Agent 就不能再来画了。之前的地址全部失效。确定吗？')) send({ t: 'agentrevoke' }); };
 
