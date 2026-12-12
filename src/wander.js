@@ -124,6 +124,19 @@ export class Wanderer {
     this.state = { st: "rest", next: 0 };
     this.running = false;
     try { this.backfill(); } catch (e) { console.error("letters backfill failed", e?.stack ?? e); } // 补信失败不能影响画布启动
+    try { this.cleanup(); } catch (e) { console.error("wander cleanup failed", e?.stack ?? e); }
+  }
+
+  // 只跑一次（2026-12）：撤掉它以前画在别人画旁边的画。只留在空地上和画室里画的；日记被清掉的老画也一并撤掉，它们多半是去别人那里画的
+  cleanup() {
+    if (this.kv("cleanup_v1")) return;
+    const old = `owner = ? AND (g IS NULL OR g NOT IN (SELECT g FROM wander_log WHERE kind IN ('drift', 'studio') AND g IS NOT NULL))`;
+    const c = this.sql.exec(`SELECT COUNT(DISTINCT g) AS g, COUNT(*) AS n FROM strokes WHERE ${old}`, UID).one();
+    this.sql.exec(`DELETE FROM chunks WHERE sid IN (SELECT id FROM strokes WHERE ${old})`, UID);
+    this.sql.exec(`DELETE FROM strokes WHERE ${old}`, UID);
+    this.sql.exec("UPDATE wander_log SET why = 'undone' WHERE kind = 'visit' AND g IS NOT NULL");
+    this.kv("cleanup_v1", `${c.g} 幅 ${c.n} 笔`);
+    console.log(`wander cleanup: 撤掉 ${c.g} 幅 ${c.n} 笔`);
   }
 
   // ---------- 回信：它去看了谁的画、在旁边画了什么，写一封信给那位作者（只有本人能看到） ----------
@@ -431,7 +444,7 @@ export class Wanderer {
 
   // 面板要的：状态 + 最近的日记
   log(limit = 30) {
-    const list = this.sql.exec("SELECT id, ts, why, kind, x, y, s, see, thought, title, g, n, ms FROM wander_log ORDER BY id DESC LIMIT ?", limit).toArray();
+    const list = this.sql.exec("SELECT id, ts, why, kind, x, y, s, see, thought, title, g, n, ms FROM wander_log WHERE why IS NOT 'undone' ORDER BY id DESC LIMIT ?", limit).toArray();
     const today = this.sql.exec("SELECT COUNT(*) AS n FROM wander_log WHERE ts > ? AND g IS NOT NULL", Date.now() - DAY).one().n;
     return { t: "wlog", s: this.public(), today, list };
   }
