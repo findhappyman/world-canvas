@@ -83,6 +83,9 @@ function ptSeg2(px, py, ax, ay, bx, by) {
   const x = ax + t * dx - px, y = ay + t * dy - py;
   return x * x + y * y;
 }
+// ❤️ 的 key：g:<8 位组 id> 或 w:<作品索引 id>
+const likeKey = (k) => (typeof k === "string" && /^(g:[0-9a-f]{8}|w:[1-9][0-9]{0,14})$/.test(k) ? k : null);
+
 // 橡皮擦：把一笔（折线 q）离橡皮擦路径 e 不到 d 的部分去掉，返回剩下的几段；一点都没碰到返回 null
 function cutStroke(q, e, d) {
   const d2 = d * d, eb = bbox(e, d), ne = e.length / 2;
@@ -153,6 +156,12 @@ export class World extends DurableObject {
       CREATE TABLE IF NOT EXISTS ai_log (iph TEXT NOT NULL, ts INTEGER NOT NULL);
       CREATE INDEX IF NOT EXISTS ai_log_ts ON ai_log (ts);
       CREATE TABLE IF NOT EXISTS blocked (cx INTEGER NOT NULL, cy INTEGER NOT NULL, n INTEGER NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (cx, cy)) WITHOUT ROWID;
+      -- ❤️：一幅画（k）收到谁（uid）的心。k = "g:<组 id>"（AI/Agent/小游整幅）或 "w:<works.id>"（手画，作者 + 附近区块）
+      CREATE TABLE IF NOT EXISTS likes (k TEXT NOT NULL, who TEXT NOT NULL, iph TEXT, owner TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (k, who)) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS likes_owner ON likes (owner, ts);
+      -- 每幅被看过的画的位置和心数，作者收提醒、「逛逛」挑热门时用
+      CREATE TABLE IF NOT EXISTS liked (k TEXT PRIMARY KEY, owner TEXT NOT NULL, x REAL NOT NULL, y REAL NOT NULL, span REAL NOT NULL, n INTEGER NOT NULL DEFAULT 0) WITHOUT ROWID;
+      CREATE INDEX IF NOT EXISTS liked_n ON liked (n);
     `);
     // 每个 IP 哈希第一次出现的时间。首次建表时用已有笔画回填，老用户不会被当成新人
     const hadPeople = this.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'people'").toArray().length;
@@ -535,12 +544,37 @@ export class World extends DurableObject {
         break;
       }
       case "mine": {
-        ws.send(JSON.stringify({ t: "mine", list: me.uid ? this.myWorks(me.uid) : [] }));
+        ws.send(JSON.stringify({ t: "mine", list: me.uid ? this.myWorks(me.uid, me) : [] }));
         break;
       }
       case "random": {
         const skip = Array.isArray(m.skip) ? m.skip.filter((k) => typeof k === "string" && k.length < 40).slice(0, 20) : [];
         ws.send(JSON.stringify({ t: "random", ...(this.randomWork(me, new Set(skip), skip[skip.length - 1]) || { none: true }) }));
+        break;
+      }
+      case "likeq": {
+        // 问一幅画的心数：用一笔的 id（手形工具点到的）或者画的 key
+        const row = this.likeRow(m);
+        const info = row && this.likeWork(row);
+        if (info) ws.send(JSON.stringify({ t: "likes", show: true, ...this.likePayload(info, me) }));
+        break;
+      }
+      case "like": {
+        const k = likeKey(m.k);
+        if (!k || !me.uid) return;
+        const w = this.sql.exec("SELECT owner FROM liked WHERE k = ?", k).toArray()[0];
+        if (!w || w.owner === me.uid) return; // 不能给自己点
+        if (m.on) {
+          // 同一个 IP 对同一幅最多算 3 颗（一家人共用网络），换浏览器刷心不管用
+          const same = this.sql.exec("SELECT COUNT(*) AS n FROM likes WHERE k = ? AND iph = ? AND who != ?", k, me.iph, me.uid).one().n;
+          if (same < 3) {
+            const fresh = this.sql.exec("INSERT OR IGNORE INTO likes (k, who, iph, owner, ts) VALUES (?, ?, ?, ?, ?) RETURNING k", k, me.uid, me.iph, w.owner, now).toArray().length;
+            if (fresh) for (const [o, om] of this.meta) if (om.uid === w.owner) { try { o.send('{"t":"liked"}'); } catch {} } // 作者在线就提醒他刷新
+          }
+        } else this.sql.exec("DELETE FROM likes WHERE k = ? AND who = ?", k, me.uid);
+        const n = this.sql.exec("SELECT COUNT(*) AS n FROM likes WHERE k = ?", k).one().n;
+        this.sql.exec("UPDATE liked SET n = ? WHERE k = ?", n, k);
+        ws.send(JSON.stringify({ t: "likes", k, n, mine: this.liked(k, me.uid) }));
         break;
       }
       case "empty": {
@@ -755,6 +789,51 @@ export class World extends DurableObject {
     return { id, out: `{"t":"stroke","from":"${me.id}","sid":"${sid}"${gp},"s":{"id":${id},"c":"${c}","w":${w},"p":${pj}}}` };
   }
 
+  // ---------- ❤️ ----------
+  liked(k, uid) { return !!uid && this.sql.exec("SELECT 1 FROM likes WHERE k = ? AND who = ?", k, uid).toArray().length > 0; }
+
+  // 找到一幅画里的一笔：{id} 是那一笔，{k} 是画的 key
+  likeRow(m) {
+    const cols = "owner, g, x0, y0, x1, y1";
+    if (m.id !== undefined) {
+      const id = num(m.id, 1, Number.MAX_SAFE_INTEGER);
+      return id === null ? null : this.sql.exec(`SELECT ${cols} FROM strokes WHERE id = ? AND hidden = 0`, id).toArray()[0];
+    }
+    const k = likeKey(m.k);
+    if (!k) return null;
+    if (k[0] === "g") return this.sql.exec(`SELECT ${cols} FROM strokes WHERE g = ? AND hidden = 0 LIMIT 1`, k.slice(2)).toArray()[0];
+    const w = this.sql.exec("SELECT owner, cx, cy FROM works WHERE id = ?", Number(k.slice(2))).toArray()[0];
+    if (!w) return null;
+    return this.sql.exec(`SELECT s.owner, s.g, s.x0, s.y0, s.x1, s.y1 FROM (SELECT DISTINCT sid FROM chunks WHERE cx BETWEEN ? AND ? AND cy BETWEEN ? AND ?) c
+      JOIN strokes s ON s.id = c.sid WHERE s.owner = ? AND s.hidden = 0 AND s.g IS NULL LIMIT 1`, w.cx - 1, w.cx + 1, w.cy - 1, w.cy + 1, w.owner).toArray()[0];
+  }
+
+  // 这一笔属于哪一幅画：AI/Agent/小游按整幅（g）；手画按作者 + 附近 3×3 区块，和「逛逛」一样的分法
+  likeWork(row) {
+    let k, g;
+    if (row.g) {
+      k = "g:" + row.g;
+      g = this.sql.exec("SELECT COUNT(*) AS n, MIN(x0) AS x0, MIN(y0) AS y0, MAX(x1) AS x1, MAX(y1) AS y1, MAX(ts) AS ts, MAX(ai) AS ai FROM strokes WHERE g = ? AND hidden = 0", row.g).one();
+    } else {
+      const cx = Math.floor((row.x0 + row.x1) / 2 / CHUNK), cy = Math.floor((row.y0 + row.y1) / 2 / CHUNK);
+      const a = this.sql.exec("SELECT MIN(id) AS id FROM works WHERE owner = ? AND cx BETWEEN ? AND ? AND cy BETWEEN ? AND ?",
+        row.owner, cx - 1, cx + 1, cy - 1, cy + 1).one().id;
+      if (!a) return null;
+      k = "w:" + a;
+      g = this.sql.exec(`SELECT COUNT(*) AS n, MIN(s.x0) AS x0, MIN(s.y0) AS y0, MAX(s.x1) AS x1, MAX(s.y1) AS y1, MAX(s.ts) AS ts, MAX(s.ai) AS ai
+        FROM (SELECT DISTINCT sid FROM chunks WHERE cx BETWEEN ? AND ? AND cy BETWEEN ? AND ?) c JOIN strokes s ON s.id = c.sid
+        WHERE s.owner = ? AND s.hidden = 0 AND s.g IS NULL`, cx - 1, cx + 1, cy - 1, cy + 1, row.owner).one();
+    }
+    if (!g.n) return null;
+    const x = (g.x0 + g.x1) / 2, y = (g.y0 + g.y1) / 2, span = Math.max(g.x1 - g.x0, g.y1 - g.y0, 200);
+    const n = this.sql.exec(`INSERT INTO liked (k, owner, x, y, span) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT (k) DO UPDATE SET x = excluded.x, y = excluded.y, span = excluded.span RETURNING n`, k, row.owner, x, y, span).one().n;
+    return { k, n, owner: row.owner, x, y, span, b: [r2(g.x0), r2(g.y0), r2(g.x1), r2(g.y1)], strokes: g.n, ts: g.ts, ai: g.ai };
+  }
+  likePayload(info, me) {
+    return { k: info.k, n: info.n, mine: this.liked(info.k, me.uid), self: info.owner === me.uid, b: info.b, wa: info.owner === WANDER_UID };
+  }
+
   // 我自己的作品，最近的在前：按区块汇总后把挨在一起的合并成一幅
   workBoxes(uid) {
     const rows = this.sql.exec("SELECT cx, cy FROM works WHERE owner = ? ORDER BY id DESC LIMIT 200", uid).toArray();
@@ -787,11 +866,16 @@ export class World extends DurableObject {
     return works.slice(0, 30);
   }
 
-  myWorks(uid) {
-    return this.workBoxes(uid).map((w) => ({
-      x: (w.b[0] + w.b[2]) / 2, y: (w.b[1] + w.b[3]) / 2, span: Math.max(w.b[2] - w.b[0], w.b[3] - w.b[1], 200),
-      n: w.ids.size, ts: w.ts, by: w.ai === 2 ? "agent" : w.ai === 1 ? "ai" : "human",
-    }));
+  myWorks(uid, me) {
+    return this.workBoxes(uid).map((w) => {
+      // 用最新的一笔找到这幅画的 ❤️
+      const row = this.sql.exec("SELECT owner, g, x0, y0, x1, y1 FROM strokes WHERE id = ?", Math.max(...w.ids)).toArray()[0];
+      const info = row && this.likeWork(row);
+      return {
+        x: (w.b[0] + w.b[2]) / 2, y: (w.b[1] + w.b[3]) / 2, span: Math.max(w.b[2] - w.b[0], w.b[3] - w.b[1], 200),
+        n: w.ids.size, ts: w.ts, by: w.ai === 2 ? "agent" : w.ai === 1 ? "ai" : "human", like: info ? this.likePayload(info, me) : null,
+      };
+    });
   }
 
   // 回音：我画完之后，别人在我的画旁边（ECHO_PAD 以内）新添的笔画，按作品汇总（小游画的不算，它会另外写信）
@@ -818,12 +902,27 @@ export class World extends DurableObject {
       }
       out.push({ x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2, span: Math.max(b[2] - b[0], b[3] - b[1], 200), people: people.size, n: rs.length, ts });
     }
+    // 别人给我的画送的 ❤️
+    const lk = this.sql.exec(`SELECT l.k, COUNT(*) AS n, MAX(l.ts) AS ts, w.x, w.y, w.span FROM likes l JOIN liked w ON w.k = l.k
+      WHERE l.owner = ? AND l.ts > ? GROUP BY l.k ORDER BY ts DESC LIMIT 20`, uid, since).toArray();
+    for (const l of lk) out.push({ x: l.x, y: l.y, span: l.span, people: l.n, n: l.n, ts: l.ts, like: l.n, k: l.k });
     return out.sort((a, b) => b.ts - a.ts).slice(0, 20);
   }
 
   // 随机挑一幅别人的作品：从作品索引里均匀抽一行，再把同一作者在附近 3×3 区块里的笔画合成一幅
   // skip 是客户端最近看过的作品 key，尽量不重复；优先笔数多一点的，避免总落在一个点上
   randomWork(me, skip, last) {
+    // 三成的时候从收到 ❤️ 的画里挑（心越多越容易被挑到），好作品更容易被看到
+    if (Math.random() < 0.3) {
+      const hot = this.sql.exec("SELECT k, n FROM liked WHERE n > 0 AND owner != ? ORDER BY n DESC LIMIT 50", me.uid || "").toArray()
+        .filter((h) => !skip.has(h.k));
+      let r = Math.random() * hot.reduce((a, h) => a + Math.sqrt(h.n), 0);
+      const h = hot.find((h) => (r -= Math.sqrt(h.n)) <= 0);
+      const row = h && this.likeRow({ k: h.k });
+      const info = row && this.likeWork(row);
+      if (info) return { key: info.k, n: info.strokes, x: info.x, y: info.y, span: info.span, ts: info.ts,
+        by: info.ai === 2 ? "agent" : info.ai === 1 ? "ai" : "human", like: this.likePayload(info, me) };
+    }
     const max = this.sql.exec("SELECT MAX(id) AS m FROM works").one().m;
     if (!max) return null;
     let best = null;
@@ -845,13 +944,19 @@ export class World extends DurableObject {
       }
       if (g.iph && g.iph === me.iph) continue; // 同一个人换了浏览器
       const key = w.owner.slice(0, 8) + ":" + w.cx + "," + w.cy;
-      const cand = { key, n: g.n, x: (g.x0 + g.x1) / 2, y: (g.y0 + g.y1) / 2, span: Math.max(g.x1 - g.x0, g.y1 - g.y0, 200), ts: g.ts, by: g.ai === 2 ? "agent" : g.ai === 1 ? "ai" : "human" };
+      const cand = { key, n: g.n, x: (g.x0 + g.x1) / 2, y: (g.y0 + g.y1) / 2, span: Math.max(g.x1 - g.x0, g.y1 - g.y0, 200), ts: g.ts, by: g.ai === 2 ? "agent" : g.ai === 1 ? "ai" : "human", w };
       const score = (key === last ? -2000 : skip.has(key) ? -1000 : 0) + Math.min(cand.n, 5); // 刚看过的那幅排最后
       if (!best || score > best.score) best = { ...cand, score };
       if (score >= 5) break;
     }
     if (!best) return null;
-    delete best.score;
+    // 这幅画的 ❤️：用它最新的一笔来认
+    const w = best.w;
+    const row = this.sql.exec(`SELECT s.owner, s.g, s.x0, s.y0, s.x1, s.y1 FROM (SELECT DISTINCT sid FROM chunks WHERE cx BETWEEN ? AND ? AND cy BETWEEN ? AND ?) c
+      JOIN strokes s ON s.id = c.sid WHERE s.owner = ? AND s.hidden = 0 ORDER BY s.ts DESC LIMIT 1`, w.cx - 1, w.cx + 1, w.cy - 1, w.cy + 1, w.owner).toArray()[0];
+    const info = row && this.likeWork(row);
+    if (info) best.like = this.likePayload(info, me);
+    delete best.score; delete best.w;
     return best;
   }
 

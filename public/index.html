@@ -180,6 +180,16 @@
   #postcard img { max-width: min(440px, 100%); max-height: calc(100% - 90px); border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.3); -webkit-touch-callout: default; user-select: auto; -webkit-user-select: auto; }
   #postcard .tip { color: #fff; font-size: 13px; }
   #postcard .acts { display: flex; gap: 8px; }
+  /* ❤️：挂在一幅画的右上角 */
+  #heart { position: fixed; z-index: 2; transform: translate(-50%, -100%); padding: 6px 12px 6px 10px; border-radius: 999px;
+    font-size: 14px; font-weight: 650; display: flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--ink);
+    transition: transform .15s; font-variant-numeric: tabular-nums; }
+  #heart[hidden] { display: none; }
+  #heart i { font-style: normal; font-size: 16px; line-height: 1; color: #e5484d; }
+  #heart.on { background: #fff0f1; color: #c62a2f; }
+  #heart.self { cursor: default; }
+  #heart:not(.self):active { transform: translate(-50%, -100%) scale(.92); }
+  #heart small { font-size: 11px; font-weight: 500; color: var(--muted); }
   #toast { position: fixed; left: 50%; bottom: 86px; transform: translate(-50%, 8px); padding: 9px 14px; font-size: 13px;
     opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s; white-space: nowrap; max-width: calc(100vw - 24px);
     overflow: hidden; text-overflow: ellipsis; }
@@ -273,7 +283,7 @@
   <button class="tool" id="tPen" aria-pressed="true" title="画笔 (B)" aria-label="画笔">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19l7-7 3 3-7 7-3-3z"/><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"/><path d="M2 2l7.6 7.6"/><circle cx="11" cy="11" r="2"/></svg>
   </button>
-  <button class="tool" id="tHand" aria-pressed="false" title="移动 (H 或按住空格)" aria-label="移动">
+  <button class="tool" id="tHand" aria-pressed="false" title="移动 (H 或按住空格)；轻点一幅画可以送它一颗 ♥" aria-label="移动">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 11V6a2 2 0 0 0-4 0v5"/><path d="M14 10V4a2 2 0 0 0-4 0v6"/><path d="M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-6-2.3l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15"/></svg>
   </button>
   <button class="tool" id="tErase" aria-pressed="false" title="橡皮擦：只擦得掉你自己画的笔画 (E)" aria-label="橡皮擦">
@@ -334,6 +344,7 @@
   <div class="acts"><button class="go" id="pcShare">分享</button><button id="pcDown">下载</button><button id="pcClose">关闭</button></div>
 </div>
 
+<button id="heart" class="card" hidden></button>
 <div id="toast" class="card"></div>
 
 <script>
@@ -605,6 +616,11 @@
           if (was && waLive(was) && !waLive(wa) && !$('watch').hidden) send({ t: 'wander' }); // 刚画完，刷新日记
           renderWatch(); break;
         }
+        case 'likes':
+          if (m.show) showHeart(m);
+          else if (heart && heart.k === m.k) { heart.n = m.n; heart.mine = m.mine; renderHeart(); }
+          break;
+        case 'liked': if (!echoes.length) send({ t: 'echo', since: Number(store.get('wc_echo_seen')) || 0 }); break;
         case 'wlog': wa = m.s; waList = m.list; waToday = m.today; renderWatch(); break;
         case 'aidone':
           aiEnd();
@@ -675,6 +691,7 @@
           mineSig = sig;
           const w = m.list[mineIdx];
           flyTo(w.x, w.y, clamp(Math.min(W, H) * 0.7 / w.span, MINZ, 2));
+          showHeart(w.like);
           const how = w.by === 'agent' ? '（你的 Agent 画的）' : w.by === 'ai' ? '（AI 画笔）' : '';
           toast(m.list.length > 1 ? `你的第 ${mineIdx + 1}/${m.list.length} 幅${how} · ${ago(Date.now() - w.ts)}，再点看上一幅` : `你的画${how} · ${ago(Date.now() - w.ts)}`, 3500);
           break;
@@ -683,6 +700,7 @@
           if (m.none) { toast('画布上还没有别人的作品，先来画第一笔吧'); break; }
           seenWorks.push(m.key); if (seenWorks.length > 20) seenWorks.shift();
           flyTo(m.x, m.y, clamp(Math.min(W, H) * 0.7 / m.span, MINZ, 2));
+          showHeart(m.like);
           const who = m.by === 'agent' ? '一位朋友的 Agent' : m.by === 'ai' ? '有人用 AI 画笔' : '一位旅人';
           toast(`${who}${ago(Date.now() - m.ts)}画的，${m.n} 笔`, 3500);
           break;
@@ -772,6 +790,49 @@
   for (const b of $('modTabs').children) b.onclick = () => openTab(b.dataset.tab);
   $('btnMod').onclick = () => { const p = $('mod'); p.hidden = !p.hidden; if (!p.hidden) openTab(modTab); else { ghosts = []; dirty = true; } };
   $('modClose').onclick = () => { $('mod').hidden = true; ghosts = []; dirty = true; };
+
+  // ---------- ❤️：给一幅画送心（匿名，每人每幅一颗，再点取消） ----------
+  let heart = null; // {k, n, mine, self, wa, b: 画的包围盒, t0}
+  function showHeart(m) {
+    if (!m) return;
+    heart = { k: m.k, n: m.n, mine: m.mine, self: m.self, wa: m.wa, b: m.b, t0: performance.now() };
+    renderHeart(); dirty = true;
+  }
+  function renderHeart() {
+    const h = $('heart');
+    if (!heart) { h.hidden = true; return; }
+    h.hidden = false;
+    h.classList.toggle('on', !!heart.mine); h.classList.toggle('self', !!heart.self);
+    h.textContent = '';
+    h.append(Object.assign(document.createElement('i'), { textContent: heart.mine || (heart.self && heart.n) ? '♥' : '♡' }));
+    h.append(String(heart.n));
+    if (heart.self) h.append(Object.assign(document.createElement('small'), { textContent: '你的画' }));
+    h.title = heart.self ? `你的画收到了 ${heart.n} 颗心` : heart.mine ? '再点一下收回这颗心' : '送一颗心给这幅画（匿名）';
+    h.setAttribute('aria-pressed', heart.mine ? 'true' : 'false');
+  }
+  function placeHeart() {
+    if (!heart) return;
+    const [x0, y0] = w2s(heart.b[0], heart.b[1]), [x1, y1] = w2s(heart.b[2], heart.b[3]), h = $('heart');
+    // 画整个移出屏幕就先藏起来，移回来再出现
+    const off = x1 < 0 || x0 > W || y1 < 0 || y0 > H;
+    h.style.visibility = off ? 'hidden' : '';
+    if (off) return;
+    const top = W <= 560 ? 150 : 90, bot = W <= 560 ? 150 : 90;
+    h.style.left = clamp(Math.min(x1, x0 + (x1 - x0) * 0.85), 50, W - 50) + 'px';
+    h.style.top = clamp(y0 - 6, top, H - bot) + 'px';
+  }
+  $('heart').onclick = () => {
+    if (!heart) return;
+    if (heart.self) { toast(heart.n ? `你的这幅画收到了 ${heart.n} 颗心` : '还没人给这幅画送心'); return; }
+    heart.mine = !heart.mine; heart.n = Math.max(0, heart.n + (heart.mine ? 1 : -1)); renderHeart();
+    send({ t: 'like', k: heart.k, on: heart.mine });
+    if (heart.mine) toast(heart.wa ? '送给小游一颗心 ♥' : '送了一颗心 ♥（匿名的）', 1800);
+  };
+  function heartAt(sx, sy) {
+    const s = hitStroke(sx, sy, 10);
+    if (s) send({ t: 'likeq', id: s.id });
+    else if (heart) { heart = null; renderHeart(); dirty = true; }
+  }
 
   // 找到屏幕坐标下最上层的笔画（举报用）
   function hitStroke(sx, sy, px = 8) {
@@ -902,6 +963,18 @@
       box(sx, sy, f.s * z, lab, f.h);
     }
     if (aiJob || frames.size) dirty = true;
+
+    // ❤️ 所在的那幅画：淡淡的虚线框，看得出点的是哪一幅
+    placeHeart();
+    if (heart && performance.now() - heart.t0 < 2500) {
+      const [ax, ay] = w2s(heart.b[0], heart.b[1]), [bx, by] = w2s(heart.b[2], heart.b[3]), pad = 10;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.globalAlpha = 1 - Math.max(0, (performance.now() - heart.t0 - 1500) / 1000);
+      ctx.setLineDash([6, 5]); ctx.lineWidth = 1.5; ctx.strokeStyle = '#e5484d';
+      ctx.beginPath(); ctx.roundRect(ax - pad, ay - pad, bx - ax + 2 * pad, by - ay + 2 * pad, 12); ctx.stroke();
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+      dirty = true;
+    }
 
     // 橡皮擦的圈
     if (tool === 'erase' && erHover) {
@@ -1048,7 +1121,7 @@
     }
     if (pts.size > 2) return;
     if (tool === 'hand' || space || e.button === 1 || e.button === 2) {
-      gesture = { type: 'pan', lx: e.clientX, ly: e.clientY };
+      gesture = { type: 'pan', lx: e.clientX, ly: e.clientY, sx: e.clientX, sy: e.clientY, t0: performance.now(), tap: tool === 'hand' && e.button === 0 };
       cv.classList.add('grabbing');
     } else if (e.button === 0 && tool === 'erase') {
       startErase(e);
@@ -1095,7 +1168,11 @@
     if (!gesture) return;
     if (gesture.type === 'draw') { finishStroke(); gesture = null; }
     else if (gesture.type === 'erase') { finishErase(); gesture = null; if (e.pointerType === 'touch') erHover = null; }
-    else if (gesture.type === 'pan') { gesture = null; cv.classList.remove('grabbing'); }
+    else if (gesture.type === 'pan') {
+      // 手形工具轻点一下（没拖动）：看这幅画的 ❤️
+      if (gesture.tap && !pts.size && Math.hypot(e.clientX - gesture.sx, e.clientY - gesture.sy) < 6 && performance.now() - gesture.t0 < 500) heartAt(e.clientX, e.clientY);
+      gesture = null; cv.classList.remove('grabbing');
+    }
     else if (gesture.type === 'pinch' && pts.size === 1) { const [r] = [...pts.values()]; gesture = { type: 'pan', lx: r.x, ly: r.y }; }
     else if (pts.size < 2) gesture = pts.size ? { type: 'wait' } : null;
     if (!pts.size && gesture && gesture.type === 'pan') { gesture = null; cv.classList.remove('grabbing'); }
@@ -1192,7 +1269,7 @@
   function showEcho() {
     const mail = unread().length, n = echoes.reduce((a, e) => a + e.people, 0) + mail;
     $('echoN').hidden = !n; $('echoN').textContent = n > 99 ? '99+' : n;
-    $('btnMine').title = mail ? '小游给你写了信，点一下拆开 (M)' : n ? '有人在你的画旁边添了东西，点一下去看 (M)' : '回到我画过的地方，再点一次看上一幅 (M)';
+    $('btnMine').title = mail ? '小游给你写了信，点一下拆开 (M)' : n ? '有人给你的画送了心或添了东西，点一下去看 (M)' : '回到我画过的地方，再点一次看上一幅 (M)';
   }
   $('btnMine').onclick = () => {
     needEntry = false;
@@ -1201,7 +1278,9 @@
     if (!e) { send({ t: 'mine' }); return; }
     flyTo(e.x, e.y, clamp(Math.min(W, H) * 0.7 / e.span, MINZ, 2));
     const who = e.people > 1 ? `${e.people} 个人` : '有人';
-    toast(`${who}在你的画旁边添了 ${e.n} 笔 · ${ago(Date.now() - e.ts)}${echoes.length ? `，还有 ${echoes.length} 处` : ''}`, 4000);
+    const more = echoes.length ? `，还有 ${echoes.length} 处` : '';
+    if (e.like) { send({ t: 'likeq', k: e.k }); toast(`${who}给你的这幅画送了 ♥ · ${ago(Date.now() - e.ts)}${more}`, 4000); }
+    else toast(`${who}在你的画旁边添了 ${e.n} 笔 · ${ago(Date.now() - e.ts)}${more}`, 4000);
     if (!echoes.length) store.set('wc_echo_seen', String(echoMax));
     showEcho();
   };
@@ -1447,14 +1526,14 @@
     for (const d of waList) {
       const row = el('div', 'row'), info = el('div', 'info');
       const ok = d.g && d.n && d.why !== 'undone';
-      info.append(el('b', '', ok ? `${d.title || '一幅画'} · ${d.n} 笔` : fail[d.why] || '这次没画成'));
+      info.append(el('b', '', ok ? `${d.title || '一幅画'} · ${d.n} 笔${d.likes ? ` · ♥ ${d.likes}` : ''}` : fail[d.why] || '这次没画成'));
       if (d.thought) info.append(el('div', 'th', '💭 ' + d.thought));
       if (d.see && d.why !== 'err') info.append(el('div', '', '👀 ' + d.see));
       if (d.see && d.why === 'err' && isAdmin) info.append(el('div', '', '原因：' + d.see));
       info.append(el('div', '', `${ago(Date.now() - d.ts)} · ${d.kind === 'studio' ? '在画室' : d.kind === 'drift' ? '在空白处' : '在别人的画旁边'} · 用了 ${Math.round(d.ms / 1000)} 秒`));
       row.append(info);
       if (ok) {
-        row.append(btn('看看', '', () => { follow = false; ghosts = []; flyTo(d.x + d.s / 2, d.y + d.s / 2, clamp(Math.min(W, H) * 0.5 / Math.max(d.s * 2, 600), MINZ, 2)); }));
+        row.append(btn('看看', '', () => { follow = false; ghosts = []; flyTo(d.x + d.s / 2, d.y + d.s / 2, clamp(Math.min(W, H) * 0.5 / Math.max(d.s * 2, 600), MINZ, 2)); send({ t: 'likeq', k: 'g:' + d.g }); }));
         if (isAdmin) row.append(btn('撤掉', '', () => { if (confirm('撤掉小游画的这一幅？')) send({ t: 'wander', op: 'undo', g: d.g }); }));
       }
       box.append(row);

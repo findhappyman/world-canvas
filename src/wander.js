@@ -445,6 +445,8 @@ export class Wanderer {
   // 面板要的：状态 + 最近的日记
   log(limit = 30) {
     const list = this.sql.exec("SELECT id, ts, why, kind, x, y, s, see, thought, title, g, n, ms FROM wander_log WHERE why IS NOT 'undone' ORDER BY id DESC LIMIT ?", limit).toArray();
+    // 每幅收到了几颗 ❤️
+    for (const r of list) if (r.g) r.likes = this.sql.exec("SELECT COUNT(*) AS n FROM likes WHERE k = ?", "g:" + r.g).one().n;
     const today = this.sql.exec("SELECT COUNT(*) AS n FROM wander_log WHERE ts > ? AND g IS NOT NULL", Date.now() - DAY).one().n;
     return { t: "wlog", s: this.public(), today, list };
   }
