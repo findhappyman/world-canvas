@@ -423,6 +423,9 @@
   const live = new Map();      // 别人正在画的 "from:sid" -> {c,w,p}
   const peers = new Map();     // id -> {x,y,tx,ty,n,h,seen}
   let lastErase = null;        // 最近一次擦除记下的笔画（擦完松手后服务器的回复可能晚到）
+  const idMap = new Map();     // 撤销擦除时画回去的笔画换了新 id：旧 id -> 新 id
+  const mineErased = new Set(); // 被我自己的橡皮擦切掉的笔画 id（它们的撤销记录要留着）
+  const curId = (id) => { while (idMap.has(id)) id = idMap.get(id); return id; };
   const myStack = [];          // 我本次会话画的笔画，每项是一组 id（AI 画的一整幅算一组），用于撤销
 
   function bboxOf(p, pad) {
@@ -538,21 +541,37 @@
         case 'n': setCount(m.n); break;
         case 'strokes': for (const s of m.s) addStroke(s); break;
         case 'erased': {
-          // 自己擦掉的笔画先记下来，撤销时可以画回去
+          // 自己擦过的笔画先把原样记下来，撤销时画回原样、去掉擦剩的几段
           const grp = lastErase;
           if (!grp) break;
-          for (const id of m.ids) { const s = strokes.get(id); if (s) grp.push({ c: s.c, w: s.w, p: s.p }); }
+          for (const c of m.cut) {
+            mineErased.add(c.id);
+            let o = grp.owner.get(c.id);   // 这次擦的时候切出来的小段又被擦到：原样已经记下了
+            if (o) o.parts.delete(c.id);
+            else {
+              const s = strokes.get(c.id);
+              if (!s) continue;
+              o = { id: c.id, c: s.c, w: s.w, p: s.p, parts: new Set() };
+              grp.push(o);
+            }
+            for (const a of c.add) { o.parts.add(a); grp.owner.set(a, o); }
+          }
           if (grp.length && myStack[myStack.length - 1] !== grp) { myStack.push(grp); if (myStack.length > 200) myStack.shift(); }
           lastErase = grp;
           break;
         }
         case 'stroke':
           if (m.g) { const f = frames.get(m.g); if (f) f.drawing = true; if (aiJob && m.from === me.id) aiJob.drawing = true; }
-          if (m.from === me.id) {
+          if (m.from === me.id && m.e) { /* 擦剩下的几段，不算新画的 */ }
+          else if (m.from === me.id) {
             const ps = pending.get(m.sid);
             pending.delete(m.sid);
             const top = myStack[myStack.length - 1];
-            if (ps && ps.grp) { if (!ps.grp.length) { myStack.push(ps.grp); if (myStack.length > 200) myStack.shift(); } ps.grp.push(m.s.id); }
+            if (ps && ps.from) {
+              // 撤销擦除：原样画回来了，再去掉擦剩的几段（画回失败时那几段还留着，不会丢）
+              idMap.set(ps.from, m.s.id);
+              for (const a of ps.parts) send({ t: 'undo', id: curId(a) });
+            }
             else if (m.g && top && top.g === m.g) top.push(m.s.id);
             else { const e = [m.s.id]; e.g = m.g; myStack.push(e); if (myStack.length > 200) myStack.shift(); }
           }
@@ -606,6 +625,7 @@
         case 'admin': isAdmin = m.ok; if (m.ai) $('tAI').hidden = false; if (m.ok) $('btnWander').hidden = false; $('btnMod').hidden = !m.ok; toast(m.ok ? '管理员模式已开启：用「···」里的举报点笔画即可处理' : '管理员口令不对'); break;
         case 'del': {
           removeStroke(m.id);
+          if (mineErased.has(m.id)) break; // 是我擦的：撤销记录留着，撤销擦除后还能接着往前撤
           for (let i = myStack.length - 1; i >= 0; i--) {
             const j = myStack[i].indexOf(m.id);
             if (j >= 0) { myStack[i].splice(j, 1); if (!myStack[i].length) myStack.splice(i, 1); break; }
@@ -959,11 +979,11 @@
     cur = null; dirty = true;
   }
 
-  // ---------- 橡皮擦：碰到哪笔擦哪笔，只对自己画的有效（服务器检查归属） ----------
+  // ---------- 橡皮擦：擦掉经过的那一段，剩下的留着；只对自己画的有效（服务器检查归属） ----------
   let er = null, erHover = null;
   const erR = () => Math.max(6, size * 1.1);   // 屏幕上的半径（像素）
   function startErase(e) {
-    er = { p: [], sent: 0, hit: new Set(), grp: Object.assign([], { erase: true }), lx: -1e9, ly: -1e9 };
+    er = { p: [], sent: 0, hit: new Set(), grp: Object.assign([], { erase: true, owner: new Map() }), lx: -1e9, ly: -1e9 };
     lastErase = er.grp;
     gesture = { type: 'erase' };
     erHover = [e.clientX, e.clientY];
@@ -999,13 +1019,12 @@
   }
   function eraseUndo(grp) {
     for (const o of grp) {
-      const s = { sid: rid(8), c: o.c, w: o.w, p: o.p.slice(), grp: restoreGrp };
+      const s = { sid: rid(8), c: o.c, w: o.w, p: o.p.slice(), from: o.id, parts: [...o.parts] };
       pending.set(s.sid, s);
       send({ t: 'end', sid: s.sid, c: s.c, w: s.w, p: s.p });
     }
     dirty = true;
   }
-  let restoreGrp = null;
 
   let lastCur = 0;
   function sendCursor(sx, sy) {
@@ -1112,12 +1131,11 @@
     if (!ids) { toast('没有可以撤销的笔画'); return; }
     if (ids.erase) {
       if (ids === lastErase) lastErase = null;
-      restoreGrp = [];
       eraseUndo(ids);
-      toast(`把擦掉的 ${ids.length} 笔画回来了`);
+      toast('擦掉的部分恢复了');
       return;
     }
-    for (const id of ids) send({ t: 'undo', id });
+    for (const id of ids) send({ t: 'undo', id: curId(id) });
     if (ids.g) toast('撤掉了 AI 画的这一整幅');
   }
   addEventListener('keydown', (e) => {

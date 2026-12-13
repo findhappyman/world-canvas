@@ -83,26 +83,43 @@ function ptSeg2(px, py, ax, ay, bx, by) {
   const x = ax + t * dx - px, y = ay + t * dy - py;
   return x * x + y * y;
 }
-// 两条折线（[x,y,x,y…]）之间最近处是否小于 d
-function touches(a, b, d) {
-  const d2 = d * d;
-  const seg = (p, i) => (p.length === 2 ? [p[0], p[1], p[0], p[1]] : [p[i], p[i + 1], p[i + 2], p[i + 3]]);
-  const na = Math.max(1, a.length / 2 - 1), nb = Math.max(1, b.length / 2 - 1);
-  for (let i = 0; i < na; i++) {
-    const [ax, ay, bx, by] = seg(a, i * 2);
-    for (let j = 0; j < nb; j++) {
-      const [cx, cy, dx, dy] = seg(b, j * 2);
-      // 粗筛：两段的包围盒隔得比 d 还远就跳过
-      if (Math.min(ax, bx) - d > Math.max(cx, dx) || Math.max(ax, bx) + d < Math.min(cx, dx) ||
-          Math.min(ay, by) - d > Math.max(cy, dy) || Math.max(ay, by) + d < Math.min(cy, dy)) continue;
-      // 相交
-      const o = (px, py, qx, qy, rx, ry) => Math.sign((qx - px) * (ry - py) - (qy - py) * (rx - px));
-      if (o(ax, ay, bx, by, cx, cy) * o(ax, ay, bx, by, dx, dy) < 0 && o(cx, cy, dx, dy, ax, ay) * o(cx, cy, dx, dy, bx, by) < 0) return true;
-      if (ptSeg2(ax, ay, cx, cy, dx, dy) <= d2 || ptSeg2(bx, by, cx, cy, dx, dy) <= d2 ||
-          ptSeg2(cx, cy, ax, ay, bx, by) <= d2 || ptSeg2(dx, dy, ax, ay, bx, by) <= d2) return true;
+// 橡皮擦：把一笔（折线 q）离橡皮擦路径 e 不到 d 的部分去掉，返回剩下的几段；一点都没碰到返回 null
+function cutStroke(q, e, d) {
+  const d2 = d * d, eb = bbox(e, d), ne = e.length / 2;
+  const near = (x, y) => {
+    if (x < eb[0] || x > eb[2] || y < eb[1] || y > eb[3]) return false;
+    if (ne === 1) return (x - e[0]) ** 2 + (y - e[1]) ** 2 <= d2;
+    for (let i = 0; i + 3 < e.length; i += 2) if (ptSeg2(x, y, e[i], e[i + 1], e[i + 2], e[i + 3]) <= d2) return true;
+    return false;
+  };
+  // 采样：靠近橡皮擦的线段细分成小步，切口才准；远处的线段只看端点
+  const step = Math.max(d / 6, 0.25), S = []; // [x, y, 是否原有的点, 是否擦掉]
+  for (let i = 0; i < q.length; i += 2) {
+    const x = q[i], y = q[i + 1];
+    if (i) {
+      const px = q[i - 2], py = q[i - 1];
+      if (Math.max(px, x) >= eb[0] && Math.min(px, x) <= eb[2] && Math.max(py, y) >= eb[1] && Math.min(py, y) <= eb[3]) {
+        const k = Math.min(400, Math.ceil(Math.hypot(x - px, y - py) / step));
+        for (let j = 1; j < k; j++) { const t = j / k, sx = px + (x - px) * t, sy = py + (y - py) * t; S.push([sx, sy, false, near(sx, sy)]); }
+      }
     }
+    S.push([x, y, true, near(x, y)]);
   }
-  return false;
+  if (!S.some((s) => s[3])) return null;
+  // 没擦掉的连成一段一段；细分出来的点只留切口两端
+  const parts = [];
+  let run = [];
+  const flush = () => {
+    if (!run.length) return;
+    const p = [];
+    run.forEach((s, i) => { if (s[2] || i === 0 || i === run.length - 1) p.push(r2(s[0]), r2(s[1])); });
+    if (p.length === 2) p.push(p[0], p[1]);
+    parts.push(p);
+    run = [];
+  };
+  for (const s of S) { if (s[3]) flush(); else run.push(s); }
+  flush();
+  return parts;
 }
 
 export class World extends DurableObject {
@@ -353,26 +370,41 @@ export class World extends DurableObject {
         if (!me.uid || !e || r === null) return;
         const b = bbox(e, r + MAX_W / 2);
         const rows = this.sql.exec(`
-          SELECT DISTINCT s.id, s.w, s.p, s.x0, s.y0, s.x1, s.y1 FROM chunks k JOIN strokes s ON s.id = k.sid
+          SELECT DISTINCT s.id, s.c, s.w, s.p, s.x0, s.y0, s.x1, s.y1, s.ai, s.g FROM chunks k JOIN strokes s ON s.id = k.sid
           WHERE k.cx BETWEEN ? AND ? AND k.cy BETWEEN ? AND ?
             AND s.owner = ? AND s.hidden = 0
             AND s.x1 >= ? AND s.x0 <= ? AND s.y1 >= ? AND s.y0 <= ?
           LIMIT 500`,
           Math.floor(b[0] / CHUNK), Math.floor(b[2] / CHUNK), Math.floor(b[1] / CHUNK), Math.floor(b[3] / CHUNK),
           me.uid, b[0], b[2], b[1], b[3]).toArray();
-        const gone = [];
+        // 只擦掉橡皮擦经过的那一段，剩下的部分拆成新的几笔留着
+        const cut = [];
         for (const row of rows) {
           let q;
           try { q = JSON.parse(row.p); } catch { continue; }
-          if (touches(e, q, r + row.w / 2)) gone.push(row);
+          const parts = cutStroke(q, e, r + row.w / 2);
+          if (parts) cut.push({ row, parts });
         }
-        if (!gone.length) return;
-        ws.send(JSON.stringify({ t: "erased", ids: gone.map((g) => g.id) }));
-        for (const g of gone) {
-          this.sql.exec("DELETE FROM chunks WHERE sid = ?", g.id);
-          this.sql.exec("DELETE FROM strokes WHERE id = ?", g.id);
-          this.relay(JSON.stringify({ t: "del", id: g.id }), [g.x0, g.y0, g.x1, g.y1], null, ws);
+        if (!cut.length) return;
+        const list = [], adds = [];
+        for (const { row, parts } of cut) {
+          const ids = [];
+          for (const p of parts) {
+            const b = bbox(p, row.w / 2);
+            const { id, out } = this.insert(me, "er" + row.id + "x" + ids.length, row.c, row.w, p, b, row.ai, row.g);
+            ids.push(id);
+            adds.push([out.replace('{"t":"stroke"', '{"t":"stroke","e":1'), b]); // e：擦剩下的，不算一次新的「画」
+          }
+          list.push({ id: row.id, add: ids });
         }
+        // 先告诉自己切了哪些（撤销时用原样画回去），再删原笔画、补上剩下的几段
+        ws.send(JSON.stringify({ t: "erased", cut: list }));
+        for (const { row } of cut) {
+          this.sql.exec("DELETE FROM chunks WHERE sid = ?", row.id);
+          this.sql.exec("DELETE FROM strokes WHERE id = ?", row.id);
+          this.relay(JSON.stringify({ t: "del", id: row.id }), [row.x0, row.y0, row.x1, row.y1], null, ws);
+        }
+        for (const [out, b] of adds) this.relay(out, b, null, ws);
         break;
       }
       case "report": {
