@@ -366,11 +366,39 @@
 
   // ---------- 身份 ----------
   let uid = store.get('wc.uid');
+  const cameBefore = !!uid;
   if (!uid) { uid = rid(20); store.set('wc.uid', uid); }
   let myName = store.get('wc.name') || '旅人' + Math.floor(1000 + Math.random() * 9000);
   store.set('wc.name', myName);
   const me = { id: null, h: '#bbb' };
   $('myname').textContent = myName;
+
+  // ---------- 来源统计 ----------
+  // 链接里的 ?s=代号 说明从哪儿来。读完就从地址栏去掉：之后再转发出去的链接不该还算在原来的来源头上
+  let cameFrom = '';
+  {
+    const q = new URLSearchParams(location.search);
+    if (q.has('s')) {
+      cameFrom = q.get('s').slice(0, 20) || '';
+      q.delete('s');
+      const rest = q.toString();
+      history.replaceState(null, '', location.pathname + (rest ? '?' + rest : '') + location.hash);
+    }
+  }
+  // 停留 2 秒或者一动手就算「打开」，每天报一次；切走第二天再切回来算第二天又来了
+  const bjDay = () => Math.floor((Date.now() + 8 * 3600e3) / 864e5);
+  let openedDay = 0, openReady = false;
+  function reportOpen() {
+    if (!openReady || document.hidden || navigator.webdriver || openedDay === bjDay()) return;
+    if (!ws || ws.readyState !== 1) return; // 还没连上，连上时会再试
+    const again = openedDay > 0;
+    openedDay = bjDay();
+    send({ t: 'open', s: again ? '' : cameFrom, old: cameBefore || again });
+  }
+  const readyOpen = () => { openReady = true; reportOpen(); };
+  setTimeout(readyOpen, 2000);
+  addEventListener('pointerdown', readyOpen, true);
+  document.addEventListener('visibilitychange', reportOpen);
 
   // ---------- 视图 ----------
   let W = 0, H = 0, dpr = 1;
@@ -525,6 +553,7 @@
       // 重连后整个重载，避免错过离线期间的改动
       strokes.clear(); chunkIdx.clear(); loaded.clear(); live.clear(); peers.clear();
       send({ t: 'hello', uid, name: myName });
+      reportOpen();
       syncView();
       for (const [sid, s] of pending) send({ t: 'end', sid, c: s.c, w: s.w, p: s.p });
       dirty = true;

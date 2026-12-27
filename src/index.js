@@ -4,6 +4,7 @@ import { DurableObject } from "cloudflare:workers";
 import { generate } from "./ai.js";
 import { initAgentTables, issueKey, revokeKeys, handleAgentHttp } from "./agent.js";
 import { Wanderer, WANDER_UID } from "./wander.js";
+import { initStatsTables, isBot, noteOpen, noteDraw, markStaff, statsReport } from "./stats.js";
 
 const CHUNK = 2048; // 世界单位；须与前端一致
 const COLOR = /^#[0-9a-f]{6}$/;
@@ -185,6 +186,7 @@ export class World extends DurableObject {
       this.sql.exec(`INSERT OR IGNORE INTO works (owner, cx, cy)
         SELECT owner, CAST(floor((x0 + x1) / 2 / ${CHUNK}) AS INTEGER), CAST(floor((y0 + y1) / 2 / ${CHUNK}) AS INTEGER) FROM strokes WHERE hidden = 0`);
     }
+    initStatsTables(this.sql);
     this.agentBusy = new Set(); // 正在画的 Agent 令牌
     this.aiBusy = new Set(); // 正在生成的 IP 哈希，一人同时只能画一幅
     this.given = new Map(); // "cx,cy" -> 发放时间，刚分给别人的空地先别再给
@@ -231,6 +233,7 @@ export class World extends DurableObject {
       view: null,
       x: 0, y: 0, pos: false,
       iph, first, ban: this.banUntil(iph), admin: false, tries: 0,
+      bot: isBot(req.headers.get("User-Agent")), // 统计时不算机器人
     };
     ws.serializeAttachment(m);
     this.meta.set(ws, m);
@@ -301,6 +304,15 @@ export class World extends DurableObject {
         const n = this.online();
         ws.send(JSON.stringify({ t: "welcome", id: me.id, h: me.h, n, fresh, ai: this.aiOn(), wa: this.wander.on() }));
         this.all(JSON.stringify({ t: "n", n }));
+        break;
+      }
+      case "open": {
+        // 来源统计：页面打开后停留了一会儿，或者已经动手
+        if (noteOpen(this.sql, me, m, now)) ws.serializeAttachment(me);
+        break;
+      }
+      case "stats": {
+        if (me.admin) ws.send(JSON.stringify({ t: "stats", ...statsReport(this.sql, now) }));
         break;
       }
       case "hb": {
@@ -442,6 +454,7 @@ export class World extends DurableObject {
         if (me.tries >= 5) return;
         me.tries++;
         me.admin = !!key && typeof m.key === "string" && m.key === key;
+        if (me.admin) markStaff(this.sql, me.uid || m.uid); // 管理员自己的浏览器不计入来源统计
         ws.serializeAttachment(me);
         ws.send(JSON.stringify({ t: "admin", ok: me.admin, ai: me.admin || this.aiOn() }));
         break;
@@ -764,6 +777,7 @@ export class World extends DurableObject {
     }
     const { out } = this.insert(me, m.sid, m.c, w, p, b, 0);
     this.relay(out, b, null, ws);
+    if (noteDraw(this.sql, me, Date.now())) ws.serializeAttachment(me);
     return null;
   }
 
