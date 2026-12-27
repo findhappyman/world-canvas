@@ -31,6 +31,7 @@
 - 防破坏：按 IP 限速、限墨量、缩得太小不能画、举报后自动隐藏并禁画 24 小时
 - 新人保护期：刚来的 5 分钟内不能把画大面积盖在别人的作品上（在旁边画、添一小笔都可以；和此刻就在旁边的人一起画，叠在对方半小时内画的笔上也可以）
 - 管理入口：`?admin` 输入口令后，可按区块巡查「最近新增」（标出被拦下的覆盖），查看被处罚的人并一键恢复
+- 来源统计：分享时用 `?s=pyq`（朋友圈）、`?s=wxq`（微信群）、`?s=xhs`（小红书）、`?s=v2ex`（V2EX）这样的链接，`/stats` 输入管理员口令后能看到各来源的打开人数、动笔率和隔天回访，口径写在页面上。只记匿名身份、来源和时间；用管理员口令登录过的浏览器不计入（`src/stats.js`）
 
 ## 技术结构
 
@@ -42,6 +43,8 @@
 | `src/index.js` | Cloudflare Worker + 一个 Durable Object（`World`），SQLite 存储笔画，WebSocket 广播 |
 | `src/ai.js` | AI 画笔：调用 Workers AI，把流式输出的每一行解析成一笔 |
 | `src/agent.js` | Agent 接入：令牌、MCP 服务（`/mcp/<令牌>`）和 HTTP API（`/api/*`） |
+| `src/stats.js` | 来源统计：记录打开和动笔，汇总给后台 |
+| `public/stats.html` | 来源统计后台（页面本身没有数据，口令正确后才由服务器发来） |
 | `public/llms.txt` | 给 AI Agent 看的接入说明 |
 | `wrangler.toml` | Worker 配置 |
 

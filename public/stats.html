@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>来源统计 · 无界画布</title>
+<style>
+  :root { --paper: #fbfaf7; --ink: #1b1b1f; --muted: #6f6e77; --line: #e6e3dc; --bar: #0090ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--paper); color: var(--ink);
+    font: 15px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 28px 16px 60px; }
+  h1 { font-size: 22px; margin: 0; }
+  h2 { font-size: 16px; margin: 36px 0 8px; }
+  p { margin: 4px 0; } .muted { color: var(--muted); font-size: 13px; }
+  button, input { font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 8px; background: #fff; padding: 6px 12px; }
+  button { cursor: pointer; } button:focus-visible, input:focus-visible { outline: 2px solid var(--bar); outline-offset: 1px; }
+  form { display: flex; gap: 8px; margin-top: 20px; } input { flex: 1; min-width: 0; max-width: 280px; font-size: 16px; }
+  .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 9px 10px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; vertical-align: top; }
+  th { font-size: 13px; font-weight: 500; color: var(--muted); }
+  th:first-child, td:first-child { text-align: left; padding-left: 0; }
+  td b { font-weight: 650; } td small { display: block; color: var(--muted); font-size: 12px; line-height: 1.4; }
+  tr.total td { border-bottom: 0; border-top: 1px solid var(--ink); }
+  td.by { white-space: normal; text-align: left; color: var(--muted); font-size: 13px; } th.by { text-align: left; white-space: normal; }
+  @media (max-width: 520px) { th, td { padding-left: 6px; padding-right: 6px; } td.by { min-width: 84px; } }
+  .link { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+  .link span { width: 64px; flex: none; } .link code { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 13px; }
+  ul { padding-left: 20px; margin: 6px 0; } li { margin: 4px 0; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div class="head"><div><h1>来源统计</h1><p class="muted" id="when">无界画布</p></div><button id="refresh" hidden>刷新</button></div>
+  <form id="login"><input id="key" type="password" autocomplete="current-password" placeholder="管理员口令" aria-label="管理员口令"><button>查看</button></form>
+  <p id="msg" class="muted" role="status"></p>
+
+  <div id="out" hidden>
+    <h2>各来源</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>来源</th><th>打开人数</th><th>动笔率</th><th>隔天回访</th></tr></thead>
+      <tbody id="src"></tbody>
+    </table></div>
+
+    <h2>最近 14 天</h2>
+    <div class="scroll"><table>
+      <thead><tr><th>日期</th><th>打开人数</th><th>动笔人数</th><th class="by">当天首次从各来源打开</th></tr></thead>
+      <tbody id="days"></tbody>
+    </table></div>
+
+    <h2>分享用的链接</h2>
+    <div id="links"></div>
+
+    <h2>这些数字怎么算</h2>
+    <ul class="muted">
+      <li><b>人</b>：按浏览器算。同一个人先在微信里打开、再换手机浏览器，会算成两个人；清掉浏览器数据或用无痕模式也会算成新的人。</li>
+      <li><b>打开</b>：连上画布并停留 2 秒，或者一打开就动手。每人在每个来源只算一次。连上之前就关掉的不算。</li>
+      <li><b>动笔率</b>：从这个来源打开之后，亲手画过至少一笔的人 ÷ 打开人数。画完又撤销或擦掉也算；AI 画笔和 Agent 画的不算。</li>
+      <li><b>隔天回访</b>：第一次从这个来源打开之后，在后面任意一天（北京时间）又打开过的人 ÷ 第一次打开不在今天的人。怎么回来的都算，不要求再点同一个链接。</li>
+      <li><b>没带标记</b>：第一次来时网址里没有来源标记，例如直接输入网址、从文章点进来，或别人转发的位置链接。</li>
+      <li><b>合计</b>：按人去重。同一个人点过两个来源的链接，两行各算一次，合计只算一次。</li>
+      <li><b>不计入</b>：自报是机器人的访问，以及用管理员口令登录过的浏览器（目前 <span id="staff"></span> 个，包括正在看这页的这个）。伪装成普通浏览器的机器人认不出来。要排除自己的其他设备，在那台设备上打开这个页面输一次口令。</li>
+      <li>统计从 <span id="since"></span> 开始，之前的访问没有来源记录。人数少的时候，百分比会跳得很厉害，先看人数。</li>
+    </ul>
+  </div>
+</main>
+<script>
+(() => {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  let ws = null, key = '', got = false;
+  try { key = sessionStorage.getItem('wc.admin') || ''; } catch {}
+  const fmt = (ts, o) => new Date(ts).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', ...o });
+  const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
+  const cell = (big, small) => { const td = el('td'); td.append(el('b', big)); if (small) td.append(el('small', small)); return td; };
+  const rate = (a, b, none) => (b ? cell(Math.round((a / b) * 100) + '%', `${a} / ${b} 人`) : cell('–', none));
+
+  function row(r, name) {
+    const tr = el('tr');
+    tr.append(el('td', name), cell(String(r.people), r.old ? `其中 ${r.old} 人以前来过` : ''), rate(r.drew, r.people, ''), rate(r.back, r.due, r.people ? '明天才有' : ''));
+    return tr;
+  }
+  function show(m) {
+    got = true;
+    $('login').hidden = true; $('out').hidden = false; $('refresh').hidden = false; $('msg').textContent = '';
+    $('when').textContent = '更新于 ' + fmt(m.now, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) + '（北京时间）';
+    const total = row(m.total, '合计'); total.className = 'total';
+    $('src').replaceChildren(...m.sources.map((r) => row(r, r.name)), total);
+    const names = Object.fromEntries(m.sources.map((r) => [r.src, r.name]));
+    $('days').replaceChildren(...m.days.map((d) => {
+      const tr = el('tr');
+      tr.append(el('td', fmt(d.ts, { month: 'numeric', day: 'numeric' }) + ' ' + fmt(d.ts, { weekday: 'short' })), cell(String(d.people)), cell(String(d.drew)),
+        el('td', Object.entries(d.by).map(([s, n]) => `${names[s] || s} ${n}`).join(' · ') || '–', 'by'));
+      return tr;
+    }));
+    if (!m.days.length) { const tr = el('tr'), td = el('td', '还没有人打开过', 'muted'); td.colSpan = 4; tr.append(td); $('days').append(tr); }
+    $('links').replaceChildren(...m.sources.filter((r) => r.src !== 'direct' && r.src !== 'other').map((r) => {
+      const url = `${location.origin}/?s=${r.src}`, div = el('div', undefined, 'link'), b = el('button', '复制');
+      b.onclick = async () => { try { await navigator.clipboard.writeText(url); b.textContent = '已复制'; setTimeout(() => (b.textContent = '复制'), 1500); } catch { prompt('复制：', url); } };
+      div.append(el('span', r.name), el('code', url), b);
+      return div;
+    }));
+    $('staff').textContent = m.staff;
+    $('since').textContent = fmt(m.since, { year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+  function load() {
+    if (ws) { ws.onclose = null; ws.close(); }
+    got = false;
+    $('msg').textContent = '正在读取…';
+    // 这台设备还没去过画布的话，先给它一个身份，之后去画布时才认得出是管理员
+    let uid;
+    try {
+      uid = localStorage.getItem('wc.uid');
+      if (!uid) { uid = Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => (b % 36).toString(36)).join(''); localStorage.setItem('wc.uid', uid); }
+    } catch {}
+    ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws');
+    ws.onopen = () => ws.send(JSON.stringify({ t: 'admin', key, uid }));
+    ws.onmessage = (e) => {
+      let m; try { m = JSON.parse(e.data); } catch { return; }
+      if (m.t === 'admin') {
+        if (m.ok) { try { sessionStorage.setItem('wc.admin', key); } catch {} ws.send('{"t":"stats"}'); }
+        else {
+          key = ''; try { sessionStorage.removeItem('wc.admin'); } catch {}
+          got = true; ws.close();
+          $('login').hidden = false; $('msg').textContent = '口令不对，再试一次。'; $('key').select();
+        }
+      } else if (m.t === 'stats') { show(m); ws.close(); }
+    };
+    ws.onclose = () => { if (!got) $('msg').textContent = '没有连上，稍后再试。'; };
+  }
+  $('login').onsubmit = (e) => { e.preventDefault(); key = $('key').value; if (key) load(); };
+  $('refresh').onclick = load;
+  if (key) load();
+})();
+</script>
+</body>
+</html>
