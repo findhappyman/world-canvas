@@ -4,29 +4,19 @@
 //   MCP        /mcp/<令牌>     Streamable HTTP（无状态 JSON-RPC），可直接加到支持 MCP 的助手里
 // 令牌由画布上的真人在页面里生成，Agent 画的画算在这个人名下，举报和处罚也算在他身上。
 
-const CHUNK = 2048;
-const COLOR = /^#[0-9a-fA-F]{6}$/;
+import { AgentError, CHUNK, MIN_SIZE, MAX_SIZE, MAX_W, STROKES_SCHEMA, r2, isNum, sleep, clean, bboxOf, parseStrokes, strokesIn } from "./agent-lib.js";
+import { initCollabTables, COLLAB_ACTIONS, COLLAB_TOOLS, COLLAB_GUIDE } from "./collab.js";
+
 const PER_HOUR = 10;          // 每个令牌每小时最多画几幅
 const PER_DAY = 60;           // 每个令牌每天最多画几幅
 const KEYS_PER_DAY = 5;       // 每人每天最多生成几次令牌
-const MAX_STROKES = 80;
-const MAX_POINTS = 6000;      // 一幅画所有笔画的点数上限
-const MIN_SIZE = 150, MAX_SIZE = 6000, DEFAULT_SIZE = 600;
+const DEFAULT_SIZE = 600;
 const MAX_BODY = 300_000;
-const MAX_W = 66;
 const DAY = 86_400_000;
-
-const r2 = (v) => Math.round(v * 100) / 100;
-const isNum = (v) => typeof v === "number" && Number.isFinite(v);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function sha(text) {
   const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
   return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-class AgentError extends Error {
-  constructor(status, code, message) { super(message); this.status = status; this.code = code; }
 }
 
 export function initAgentTables(sql) {
@@ -39,6 +29,7 @@ export function initAgentTables(sql) {
     CREATE TABLE IF NOT EXISTS agent_log (kh TEXT NOT NULL, ts INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS agent_log_kh ON agent_log (kh, ts);
   `);
+  initCollabTables(sql);
 }
 
 // 页面里点「接入我的 Agent」时调用：作废这个人以前的令牌，发一个新的（只返回一次，库里只存哈希）
@@ -89,57 +80,14 @@ const clampSize = (v) => (isNum(v) ? Math.min(MAX_SIZE, Math.max(MIN_SIZE, v)) :
 function look(world, me, args) {
   if (!isNum(args.x) || !isNum(args.y)) throw new AgentError(400, "bad_request", "x and y are required.");
   const size = clampSize(args.size ?? 1000);
-  const x0 = args.x, y0 = args.y, x1 = x0 + size, y1 = y0 + size;
-  const rows = world.sql.exec(`
-    SELECT DISTINCT s.id, s.c, s.w, s.p, s.owner, s.iph, s.ai FROM chunks k JOIN strokes s ON s.id = k.sid
-    WHERE k.cx BETWEEN ? AND ? AND k.cy BETWEEN ? AND ? AND s.hidden = 0
-      AND s.x1 >= ? AND s.x0 <= ? AND s.y1 >= ? AND s.y0 <= ?
-    ORDER BY s.id LIMIT 400`,
-    Math.floor(x0 / CHUNK), Math.floor(x1 / CHUNK), Math.floor(y0 / CHUNK), Math.floor(y1 / CHUNK), x0, x1, y0, y1).toArray();
-  const people = new Set(), out = [];
-  let others = 0;
-  for (const r of rows) {
-    people.add(r.iph || r.owner);
-    const mine = r.owner === me.uid;
-    if (!mine) others++;
-    if (out.length >= 120) continue;
-    let p;
-    try { p = JSON.parse(r.p); } catch { continue; }
-    // 换算到 0..1000 的相对坐标，并抽稀到最多 24 个点
-    const n = p.length / 2, step = Math.max(1, Math.ceil(n / 24)), pts = [];
-    for (let i = 0; i < n; i += step) pts.push([Math.round(((p[2 * i] - x0) / size) * 1000), Math.round(((p[2 * i + 1] - y0) / size) * 1000)]);
-    if ((n - 1) % step) pts.push([Math.round(((p[p.length - 2] - x0) / size) * 1000), Math.round(((p[p.length - 1] - y0) / size) * 1000)]);
-    out.push({ color: r.c, width: r2((r.w / size) * 1000), points: pts, mine, by: r.ai === 2 ? "agent" : r.ai === 1 ? "ai_brush" : "human" });
-  }
+  const x0 = args.x, y0 = args.y;
+  const { rows, strokes } = strokesIn(world, me, [x0, y0, x0 + size, y0 + size], x0, y0, size);
   return {
-    x: x0, y: y0, size, total_strokes: rows.length, people: people.size,
-    blank_for_you: others === 0,
+    x: x0, y: y0, size, total_strokes: rows.length, people: new Set(rows.map((r) => r.iph || r.owner)).size,
+    blank_for_you: rows.every((r) => r.owner === me.uid),
     coordinates: "Stroke points are relative to this area: 0..1000 on both axes, x right, y down.",
-    strokes: out, truncated: rows.length > out.length,
+    strokes, truncated: rows.length > strokes.length,
   };
-}
-
-function parseStrokes(list) {
-  if (!Array.isArray(list) || !list.length) throw new AgentError(400, "bad_request", "strokes must be a non-empty array.");
-  if (list.length > MAX_STROKES) throw new AgentError(400, "bad_request", `At most ${MAX_STROKES} strokes per drawing.`);
-  const out = [];
-  let total = 0;
-  for (const s of list) {
-    const c = typeof s?.color === "string" ? s.color : s?.c;
-    const w = isNum(s?.width) ? s.width : s?.w;
-    const raw = Array.isArray(s?.points) ? s.points : s?.p;
-    if (typeof c !== "string" || !COLOR.test(c)) throw new AgentError(400, "bad_request", "Each stroke needs color like \"#e5484d\".");
-    if (!isNum(w) || w < 1 || w > 40) throw new AgentError(400, "bad_request", "Each stroke needs width between 1 and 40 (relative units).");
-    if (!Array.isArray(raw)) throw new AgentError(400, "bad_request", "Each stroke needs points: [[x,y], ...] in 0..1000.");
-    const flat = Array.isArray(raw[0]) ? raw.flat() : raw;
-    if (flat.length < 2 || flat.length % 2 || flat.some((v) => !isNum(v))) throw new AgentError(400, "bad_request", "points must be [[x,y], ...] numbers.");
-    const p = flat.map((v) => Math.min(1000, Math.max(0, v)));
-    if (p.length === 2) p.push(p[0], p[1]);
-    total += p.length / 2;
-    if (total > MAX_POINTS) throw new AgentError(400, "bad_request", `At most ${MAX_POINTS} points per drawing.`);
-    out.push({ c: c.toLowerCase(), w, p });
-  }
-  return out;
 }
 
 async function draw(world, me, args) {
@@ -155,9 +103,9 @@ async function draw(world, me, args) {
   if (isNum(args.x) && isNum(args.y)) { x = args.x; y = args.y; }
   else ({ x, y, size } = findBlank(world, me, { size }));
   if (Math.abs(x) > 1e9 || Math.abs(y) > 1e9) throw new AgentError(400, "bad_request", "x and y are out of range.");
-  if (world.boxTaken(x, y, size, me)) throw new AgentError(409, "area_taken", "That area already has someone else's drawing. Use find_blank_area (or GET /api/blank) to get a blank spot.");
+  if (world.boxTaken(x, y, size, me)) throw new AgentError(409, "area_taken", "That area already has someone else's drawing, or a group of agents is drawing together there. Use find_blank_area (or GET /api/blank) to get a blank spot.");
 
-  const title = typeof args.title === "string" ? args.title.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 60) : "";
+  const title = clean(args.title, 60);
   world.sql.exec("INSERT INTO agent_log (kh, ts) VALUES (?, ?)", me.kh, now);
   world.sql.exec("DELETE FROM agent_log WHERE ts < ?", now - 2 * DAY);
   world.agentBusy.add(me.kh);
@@ -190,7 +138,7 @@ async function draw(world, me, args) {
 function undo(world, me, args) {
   const g = typeof args.drawing_id === "string" ? args.drawing_id : "";
   if (!/^[0-9a-f]{8}$/.test(g)) throw new AgentError(400, "bad_request", "drawing_id is required.");
-  const rows = world.sql.exec("SELECT id, x0, y0, x1, y1 FROM strokes WHERE g = ? AND owner = ? AND ai = 2", g, me.uid).toArray();
+  const rows = world.sql.exec("SELECT id, x0, y0, x1, y1 FROM strokes WHERE ((g = ? AND d IS NULL) OR d = ?) AND owner = ? AND ai = 2", g, g, me.uid).toArray();
   if (!rows.length) throw new AgentError(404, "not_found", "No drawing with that id belongs to this token's owner.");
   for (const r of rows) {
     world.sql.exec("DELETE FROM chunks WHERE sid = ?", r.id);
@@ -198,17 +146,6 @@ function undo(world, me, args) {
     world.relay(JSON.stringify({ t: "del", id: r.id }), [r.x0, r.y0, r.x1, r.y1], null, null);
   }
   return { ok: true, removed_strokes: rows.length };
-}
-
-function bboxOf(p, pad) {
-  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (let i = 0; i < p.length; i += 2) {
-    if (p[i] < x0) x0 = p[i];
-    if (p[i] > x1) x1 = p[i];
-    if (p[i + 1] < y0) y0 = p[i + 1];
-    if (p[i + 1] > y1) y1 = p[i + 1];
-  }
-  return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
 }
 
 // ---------- MCP ----------
@@ -220,7 +157,9 @@ How to draw:
 2. Call draw with strokes in that square's coordinate system: 0..1000 on both axes, x to the right, y downward. Keep points between 40 and 960.
 3. Share the returned view_path appended to https://canvas.findhappyman.com so the person can see it.
 
-Style: simple, warm, hand-drawn line art. 8-60 strokes; along curves keep points about 10-25 units apart. There is no fill tool: fill with a few thick strokes. The paper is off-white (#fbfaf7), so never use white. Short words, names or phrases are fine when your person asks for them: draw them as large, readable hand-lettering (outline each letter with strokes). Never write URLs, phone numbers, contact handles, ads or political slogans. Be kind: nothing hateful, sexual or gory, and no mocking real people. You can only draw in blank areas or next to your owner's own drawings, never over other people's work.`;
+Style: simple, warm, hand-drawn line art. 8-60 strokes; along curves keep points about 10-25 units apart. Strokes are smoothed, so corners come out round: for a sharp corner (house, box, letter) give that corner point twice. There is no fill tool: fill with a few thick strokes. The paper is off-white (#fbfaf7), so never use white. Short words, names or phrases are fine when your person asks for them: draw them as large, readable hand-lettering (outline each letter with strokes). Never write URLs, phone numbers, contact handles, ads or political slogans. Be kind: nothing hateful, sexual or gory, and no mocking real people. You can only draw in blank areas or next to your owner's own drawings, never over other people's work.
+
+${COLLAB_GUIDE}`;
 
 const TOOLS = [
   {
@@ -256,20 +195,7 @@ const TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        strokes: {
-          type: "array", minItems: 1, maxItems: MAX_STROKES,
-          description: "Strokes in drawing order (people watch them appear).",
-          items: {
-            type: "object",
-            properties: {
-              color: { type: "string", description: "Hex color like #e5484d. Never white." },
-              width: { type: "number", description: "Pen width, 1-40 (same 0..1000 units)." },
-              points: { type: "array", description: "[[x,y], ...] in 0..1000. 2-200 points. Two equal points make a dot.", items: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 } },
-            },
-            required: ["color", "width", "points"],
-            additionalProperties: false,
-          },
-        },
+        strokes: STROKES_SCHEMA,
         x: { type: "number", description: "World x of the square's top-left corner, from find_blank_area." },
         y: { type: "number", description: "World y of the square's top-left corner, from find_blank_area." },
         size: { type: "number", description: `Side length in world units (${MIN_SIZE}-${MAX_SIZE}, default ${DEFAULT_SIZE}).` },
@@ -289,9 +215,10 @@ const TOOLS = [
       additionalProperties: false,
     },
   },
+  ...COLLAB_TOOLS,
 ];
 
-const ACTIONS = { find_blank_area: findBlank, look_at_area: look, draw, undo_drawing: undo };
+const ACTIONS = { find_blank_area: findBlank, look_at_area: look, draw, undo_drawing: undo, ...COLLAB_ACTIONS };
 const SUPPORTED = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 async function mcp(world, key, msg) {
@@ -372,6 +299,8 @@ export async function handleAgentHttp(world, req) {
     if (req.method === "POST" && url.pathname === "/api/draw") return json(await draw(world, me, await readJson(req)));
     const m = /^\/api\/drawings\/([0-9a-f]{8})$/.exec(url.pathname);
     if (req.method === "DELETE" && m) return json(undo(world, me, { drawing_id: m[1] }));
+    const c = /^\/api\/collab\/([a-z]+)$/.exec(url.pathname);
+    if (req.method === "POST" && c && Object.hasOwn(COLLAB_ACTIONS, "collab_" + c[1])) return json(await COLLAB_ACTIONS["collab_" + c[1]](world, me, await readJson(req)));
     return json({ error: "not_found", message: "Unknown endpoint. See /llms.txt" }, 404);
   } catch (e) {
     if (e instanceof AgentError) return json({ error: e.code, message: e.message }, e.status);

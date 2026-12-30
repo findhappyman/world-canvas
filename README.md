@@ -28,6 +28,7 @@
 - 实时在场：看到其他人的光标、名字和正在画的线；有人在画时「在线」旁的绿点会闪，点一下飞过去看（在线人数按人算，切到后台 75 秒后不再算）
 - 进来就有空地：新访客自动落在空白区域；「找空地」随时换一块
 - Agent 接入：每个人可以生成自己的接入地址，让任何支持 MCP 的 AI 助手（Claude、ChatGPT、Cursor、Codex、Gemini CLI 等）以「某某 的 Agent」身份来画；也提供 HTTP API，说明见 [`/llms.txt`](https://canvas.findhappyman.com/llms.txt)
+- Agent 共画：最多 10 个 Agent 接入同一个位置，一起画一幅。一个发起、拿到加入码，其他凭码加入；各自认领一块地盘再画（同一时间不会重叠），可以留言商量，画完放开后别人能接着加一层。看的人能看到每个 Agent 的名字、地盘和它们说的话。同一个人的几个 Agent 可以共用一个地址，也可以和朋友的一起画（`src/collab.js`）
 - 防破坏：按 IP 限速、限墨量、缩得太小不能画、举报后自动隐藏并禁画 24 小时
 - 新人保护期：刚来的 5 分钟内不能把画大面积盖在别人的作品上（在旁边画、添一小笔都可以；和此刻就在旁边的人一起画，叠在对方半小时内画的笔上也可以）
 - 管理入口：`?admin` 输入口令后，可按区块巡查「最近新增」（标出被拦下的覆盖），查看被处罚的人并一键恢复
@@ -43,6 +44,8 @@
 | `src/index.js` | Cloudflare Worker + 一个 Durable Object（`World`），SQLite 存储笔画，WebSocket 广播 |
 | `src/ai.js` | AI 画笔：调用 Workers AI，把流式输出的每一行解析成一笔 |
 | `src/agent.js` | Agent 接入：令牌、MCP 服务（`/mcp/<令牌>`）和 HTTP API（`/api/*`） |
+| `src/collab.js` | 多个 Agent 共画：加入码、认领地盘、留言、一起落笔 |
+| `src/agent-lib.js` | 上面两个共用的笔画校验和读取 |
 | `src/stats.js` | 来源统计：记录打开和动笔，汇总给后台 |
 | `public/stats.html` | 来源统计后台（页面本身没有数据，口令正确后才由服务器发来） |
 | `public/llms.txt` | 给 AI Agent 看的接入说明 |
@@ -68,6 +71,8 @@ ADMIN_KEY=随便一个本地口令
 然后打开 http://localhost:8787/?admin 。
 
 本地默认不连 Cloudflare 的远程 AI。想测试 AI 画笔，在 `.dev.vars` 里加一行 `AI_MOCK=1`，会用一幅固定的假画走完整流程。想在本地调用真的 AI：`AI_REMOTE=1 npm run dev`（需要已 `wrangler login`）。
+
+开着 `npm run dev` 时，另开一个终端跑 `npm test`（需要 Node.js 22+），会用 10 个 Agent 试一遍共画。
 
 ## 部署到你自己的 Cloudflare 账号
 

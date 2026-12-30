@@ -3,6 +3,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { generate } from "./ai.js";
 import { initAgentTables, issueKey, revokeKeys, handleAgentHttp } from "./agent.js";
+import { collabAt, sendCollabs } from "./collab.js";
 import { Wanderer, WANDER_UID } from "./wander.js";
 import { initStatsTables, isBot, noteOpen, noteDraw, markStaff, statsReport } from "./stats.js";
 
@@ -145,7 +146,9 @@ export class World extends DurableObject {
     if (!cols.includes("iph")) this.sql.exec("ALTER TABLE strokes ADD COLUMN iph TEXT");
     if (!cols.includes("hidden")) this.sql.exec("ALTER TABLE strokes ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0");
     if (!cols.includes("ai")) this.sql.exec("ALTER TABLE strokes ADD COLUMN ai INTEGER NOT NULL DEFAULT 0"); // 0 手画 1 AI 画笔 2 Agent
-    if (!cols.includes("g")) this.sql.exec("ALTER TABLE strokes ADD COLUMN g TEXT"); // AI/Agent 一整幅画的组 id
+    if (!cols.includes("g")) this.sql.exec("ALTER TABLE strokes ADD COLUMN g TEXT"); // AI/Agent 一整幅画的组 id；多个 Agent 共画时是那次共画的 id
+    if (!cols.includes("d")) this.sql.exec("ALTER TABLE strokes ADD COLUMN d TEXT"); // 共画里某个 Agent 一次画的那组笔画，撤销和署名用
+    this.sql.exec("CREATE INDEX IF NOT EXISTS strokes_d ON strokes (d) WHERE d IS NOT NULL");
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT);
       CREATE TABLE IF NOT EXISTS bans (who TEXT PRIMARY KEY, until INTEGER NOT NULL);
@@ -333,6 +336,7 @@ export class World extends DurableObject {
         const c = Array.isArray(m.c) ? m.c : [(r[0] + r[2]) / 2, (r[1] + r[3]) / 2];
         if (num(c[0], -1e9, 1e9) !== null && num(c[1], -1e9, 1e9) !== null) { me.x = c[0]; me.y = c[1]; me.pos = true; }
         ws.serializeAttachment(me);
+        if (r) sendCollabs(this, ws, me.view); // 视野里有正在进行的共画就告诉他
         break;
       }
       case "load": {
@@ -391,7 +395,7 @@ export class World extends DurableObject {
         if (!me.uid || !e || r === null) return;
         const b = bbox(e, r + MAX_W / 2);
         const rows = this.sql.exec(`
-          SELECT DISTINCT s.id, s.c, s.w, s.p, s.x0, s.y0, s.x1, s.y1, s.ai, s.g FROM chunks k JOIN strokes s ON s.id = k.sid
+          SELECT DISTINCT s.id, s.c, s.w, s.p, s.x0, s.y0, s.x1, s.y1, s.ai, s.g, s.d FROM chunks k JOIN strokes s ON s.id = k.sid
           WHERE k.cx BETWEEN ? AND ? AND k.cy BETWEEN ? AND ?
             AND s.owner = ? AND s.hidden = 0
             AND s.x1 >= ? AND s.x0 <= ? AND s.y1 >= ? AND s.y0 <= ?
@@ -412,7 +416,7 @@ export class World extends DurableObject {
           const ids = [];
           for (const p of parts) {
             const b = bbox(p, row.w / 2);
-            const { id, out } = this.insert(me, "er" + row.id + "x" + ids.length, row.c, row.w, p, b, row.ai, row.g);
+            const { id, out } = this.insert(me, "er" + row.id + "x" + ids.length, row.c, row.w, p, b, row.ai, row.g, row.d);
             ids.push(id);
             adds.push([out.replace('{"t":"stroke"', '{"t":"stroke","e":1'), b]); // e：擦剩下的，不算一次新的「画」
           }
@@ -653,7 +657,8 @@ export class World extends DurableObject {
   }
 
   // 新人这一笔是否大面积压在别人（非本人、未隐藏）的画上
-  covers(p, w, b, me) {
+  // 共画时传入共画 id：同一次共画里的笔画不算别人的，其他人的一律算
+  covers(p, w, b, me, collab = null) {
     const cells = new Set();
     const mark = (set, x0, y0, x1, y1) => {
       const steps = Math.max(1, Math.ceil(Math.hypot(x1 - x0, y1 - y0) / (CELL / 2)));
@@ -670,13 +675,14 @@ export class World extends DurableObject {
       SELECT DISTINCT s.id, s.w, s.p, s.owner, s.ts FROM chunks k JOIN strokes s ON s.id = k.sid
       WHERE k.cx BETWEEN ? AND ? AND k.cy BETWEEN ? AND ?
         AND s.hidden = 0 AND s.owner != ? AND (s.iph IS NULL OR s.iph != ?)
+        AND (? IS NULL OR s.g IS NULL OR s.g != ?)
         AND s.x1 >= ? AND s.x0 <= ? AND s.y1 >= ? AND s.y0 <= ?
       LIMIT 400`,
       Math.floor(qx0 / CHUNK), Math.floor(qx1 / CHUNK), Math.floor(qy0 / CHUNK), Math.floor(qy1 / CHUNK),
-      me.uid, me.iph, qx0, qx1, qy0, qy1);
+      me.uid, me.iph, collab, collab, qx0, qx1, qy0, qy1);
     // 合画：此刻在线、正看着这里的人，他们刚画的笔不算"别人的画"
     const near = new Set();
-    for (const om of this.meta.values()) {
+    if (!collab) for (const om of this.meta.values()) {
       const v = om.view;
       if (om.uid && om.uid !== me.uid && v && b[0] <= v[2] && b[2] >= v[0] && b[1] <= v[3] && b[3] >= v[1]) near.add(om.uid);
     }
@@ -782,14 +788,14 @@ export class World extends DurableObject {
   }
 
   // 写入一笔并返回广播用的消息
-  insert(me, sid, c, w, p, b, ai, g) {
+  insert(me, sid, c, w, p, b, ai, g, d) {
     const cx0 = Math.floor(b[0] / CHUNK), cy0 = Math.floor(b[1] / CHUNK);
     const cx1 = Math.floor(b[2] / CHUNK), cy1 = Math.floor(b[3] / CHUNK);
     const pj = JSON.stringify(p);
     const id = this.sql
       .exec(
-        "INSERT INTO strokes (owner, c, w, p, x0, y0, x1, y1, ts, iph, ai, g) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
-        me.uid, c, w, pj, b[0], b[1], b[2], b[3], Date.now(), me.iph, ai, g ?? null
+        "INSERT INTO strokes (owner, c, w, p, x0, y0, x1, y1, ts, iph, ai, g, d) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id",
+        me.uid, c, w, pj, b[0], b[1], b[2], b[3], Date.now(), me.iph, ai, g ?? null, d ?? null
       )
       .one().id;
     for (let cx = cx0; cx <= cx1; cx++) {
@@ -824,9 +830,12 @@ export class World extends DurableObject {
 
   // 这一笔属于哪一幅画：AI/Agent/小游按整幅（g）；手画按作者 + 附近 3×3 区块，和「逛逛」一样的分法
   likeWork(row) {
-    let k, g;
+    let k, g, owner = row.owner, collab = false;
     if (row.g) {
       k = "g:" + row.g;
+      // 多个 Agent 共画的算一整幅，心记在发起的人名下
+      const host = this.sql.exec("SELECT uid FROM collabs WHERE id = ?", row.g).toArray()[0];
+      if (host) { owner = host.uid; collab = true; }
       g = this.sql.exec("SELECT COUNT(*) AS n, MIN(x0) AS x0, MIN(y0) AS y0, MAX(x1) AS x1, MAX(y1) AS y1, MAX(ts) AS ts, MAX(ai) AS ai FROM strokes WHERE g = ? AND hidden = 0", row.g).one();
     } else {
       const cx = Math.floor((row.x0 + row.x1) / 2 / CHUNK), cy = Math.floor((row.y0 + row.y1) / 2 / CHUNK);
@@ -841,8 +850,8 @@ export class World extends DurableObject {
     if (!g.n) return null;
     const x = (g.x0 + g.x1) / 2, y = (g.y0 + g.y1) / 2, span = Math.max(g.x1 - g.x0, g.y1 - g.y0, 200);
     const n = this.sql.exec(`INSERT INTO liked (k, owner, x, y, span) VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT (k) DO UPDATE SET x = excluded.x, y = excluded.y, span = excluded.span RETURNING n`, k, row.owner, x, y, span).one().n;
-    return { k, n, owner: row.owner, x, y, span, b: [r2(g.x0), r2(g.y0), r2(g.x1), r2(g.y1)], strokes: g.n, ts: g.ts, ai: g.ai };
+      ON CONFLICT (k) DO UPDATE SET x = excluded.x, y = excluded.y, span = excluded.span RETURNING n`, k, owner, x, y, span).one().n;
+    return { k, n, owner, collab, x, y, span, b: [r2(g.x0), r2(g.y0), r2(g.x1), r2(g.y1)], strokes: g.n, ts: g.ts, ai: g.ai };
   }
   likePayload(info, me) {
     return { k: info.k, n: info.n, mine: this.liked(info.k, me.uid), self: info.owner === me.uid, b: info.b, wa: info.owner === WANDER_UID };
@@ -970,12 +979,14 @@ export class World extends DurableObject {
       JOIN strokes s ON s.id = c.sid WHERE s.owner = ? AND s.hidden = 0 ORDER BY s.ts DESC LIMIT 1`, w.cx - 1, w.cx + 1, w.cy - 1, w.cy + 1, w.owner).toArray()[0];
     const info = row && this.likeWork(row);
     if (info) best.like = this.likePayload(info, me);
+    if (info?.collab) Object.assign(best, { n: info.strokes, x: info.x, y: info.y, span: info.span }); // 共画要看到整幅，不只这位作者的部分
     delete best.score; delete best.w;
     return best;
   }
 
-  // 画框（留 5% 边）里有没有别人（非本人、未隐藏）的画
+  // 画框（留 5% 边）里有没有别人（非本人、未隐藏）的画，或者正有一群 Agent 在那里共画
   boxTaken(x, y, sz, me) {
+    if (collabAt(this, [x, y, x + sz, y + sz])) return true;
     const pad = sz * 0.05, box = [x + pad, y + pad, x + sz - pad, y + sz - pad];
     return this.sql.exec(`
       SELECT 1 FROM chunks k JOIN strokes s ON s.id = k.sid

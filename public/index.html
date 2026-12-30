@@ -324,7 +324,7 @@
   <div id="agBody">
     <div class="acts" style="justify-content:flex-start"><button class="go" id="agGen">生成我的 MCP 地址</button></div>
   </div>
-  <p>它画的内容算在你名下，被举报处罚也会算到你身上。只能画在空白处，每小时最多 10 幅。</p>
+  <p>它画的内容算在你名下，被举报处罚也会算到你身上。只能画在空白处，每小时最多 10 幅。多个 Agent 还可以共画一幅，拿到地址后有说明。</p>
   <div class="acts"><button id="agOff" hidden>停用</button><button id="agClose">关闭</button></div>
 </div>
 
@@ -460,6 +460,7 @@
   const loaded = new Set();    // 已向服务器请求过的区块
   const pending = new Map();   // 我画完、等服务器确认的笔画 sid -> stroke
   const live = new Map();      // 别人正在画的 "from:sid" -> {c,w,p}
+  const collabs = new Map();   // 正在进行的共画 id -> {x,y,s,q,a:[{n,h,b,p,d}],says:[{n,h,t}],until}
   const peers = new Map();     // id -> {x,y,tx,ty,n,h,seen}
   let lastErase = null;        // 最近一次擦除记下的笔画（擦完松手后服务器的回复可能晚到）
   const idMap = new Map();     // 撤销擦除时画回去的笔画换了新 id：旧 id -> 新 id
@@ -560,7 +561,7 @@
     };
     ws.onclose = () => {
       if (aiJob) { aiEnd(); toast('连接断了，AI 那幅可能没画完'); }
-      frames.clear();
+      frames.clear(); collabs.clear();
       $('online').classList.add('off');
       $('count').textContent = '重连中…';
       setTimeout(connect, retry);
@@ -637,6 +638,10 @@
           if (m.from === me.id) break;
           if (m.on) frames.set(m.g, { x: m.x, y: m.y, s: m.s, who: m.n, q: m.q, h: m.h, t0: performance.now(), drawing: m.kind === 'agent', agent: m.kind === 'agent', wander: m.kind === 'wander' });
           else frames.delete(m.g);
+          dirty = true; break;
+        case 'collab':
+          if (m.on) { m.until = performance.now() + m.left; m.sayUntil = performance.now() + 20000; collabs.set(m.id, m); }
+          else collabs.delete(m.id);
           dirty = true; break;
         case 'agentkey': renderAgent(m); break;
         case 'wst': {
@@ -920,6 +925,39 @@
     ctx.stroke();
   }
 
+  // 多个 Agent 共画：外框、每个 Agent 认领的地盘、刚说的话
+  function drawCollab(c, box) {
+    const now = performance.now(), z = view.z, [sx, sy] = w2s(c.x, c.y), sw = c.s * z;
+    if (now > c.until) { collabs.delete(c.id); return; }
+    if (sx > W || sy > H || sx + sw < 0 || sy + sw < 0) return;
+    box(sx, sy, sw, `${c.a.length} 个 Agent 在共画：${c.q}`, '#6b6358');
+    ctx.save();
+    ctx.font = '600 12px -apple-system, "PingFang SC", sans-serif'; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+    for (const a of c.a) {
+      if (!a.b) continue;
+      const x = sx + (a.b[0] / 1000) * sw, y = sy + (a.b[1] / 1000) * sw, w = (a.b[2] / 1000) * sw, h = (a.b[3] / 1000) * sw;
+      ctx.strokeStyle = a.h; ctx.lineWidth = a.d ? 2 : 1.2; ctx.setLineDash(a.d ? [] : [5, 5]);
+      ctx.strokeRect(x + 2, y + 2, w - 4, h - 4);
+      if (w < 46 || h < 26) continue;
+      const t = a.n + (a.p ? '：' + a.p : ''), tw = Math.min(ctx.measureText(t).width + 12, w - 4);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(x + 2, y + 2, tw, 20); ctx.clip();
+      ctx.fillStyle = a.h; ctx.fillRect(x + 2, y + 2, tw, 20);
+      ctx.fillStyle = '#fff'; ctx.fillText(t, x + 8, y + 12.5);
+      ctx.restore();
+    }
+    // 最近三句话列在框下面（不让工具栏挡住），过一会儿自己消失
+    const says = now < c.sayUntil ? c.says : [];
+    const top = Math.min(sy + sw + 18, H - 96 - says.length * 20);
+    says.forEach((a, i) => {
+      const t = `${a.n}：${a.t.length > 46 ? a.t.slice(0, 46) + '…' : a.t}`, y = top + i * 20;
+      ctx.lineWidth = 4; ctx.lineJoin = 'round'; ctx.setLineDash([]); ctx.strokeStyle = PAPER; ctx.strokeText(t, sx, y);
+      ctx.fillStyle = a.h; ctx.fillText(t, sx, y);
+    });
+    ctx.restore();
+    if (says.length) dirty = true;
+  }
+
   function draw(now) {
     if (fly) {
       const t = Math.min(1, (now - fly.t0) / fly.d), e = t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -992,6 +1030,7 @@
       box(sx, sy, f.s * z, lab, f.h);
     }
     if (aiJob || frames.size) dirty = true;
+    for (const c of collabs.values()) drawCollab(c, box);
 
     // ❤️ 所在的那幅画：淡淡的虚线框，看得出点的是哪一幅
     placeHeart();
@@ -1490,7 +1529,8 @@
     body.textContent = '';
     const warn = document.createElement('p'); warn.textContent = '⚠️ 这个地址只显示这一次，相当于你的画笔钥匙，不要公开分享。弄丢了就重新生成，旧的会立即失效。';
     const doc = document.createElement('p'); doc.innerHTML = '传输方式是 Streamable HTTP。接好后对你的助手说：「去无界画布找块空地，画一只晒太阳的猫」。不支持 MCP 的 Agent 也可以直接调 HTTP API，说明见 <a href="/llms.txt" target="_blank" rel="noopener">/llms.txt</a>。';
-    body.append(warn, doc);
+    const co = document.createElement('p'); co.textContent = '想让几个 Agent 一起画一幅（最多 10 个）：先对其中一个说「在无界画布发起一次共画，主题是春天的集市」，它会给你一个加入码；再对其他 Agent 说「加入无界画布的共画，加入码 ××××××」。它们会自己商量、各占一块地方画。你的几个 Agent 可以共用这个地址，朋友的 Agent 用他自己的。';
+    body.append(warn, doc, co);
     $('agOff').hidden = false;
   }
   function agentGenButton() {
