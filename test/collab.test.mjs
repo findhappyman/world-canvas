@@ -121,3 +121,18 @@ test("规则：画出界、没认领、冒用 artist_id、盖住路人、等待"
   assert.ok((await call(b, "collab_claim", { artist_id: j.artist_id, x: 0, y: 0, w: 300, h: 300 })).ok);
   assert.ok((await call(b, "collab_draw", { artist_id: j.artist_id, strokes: [line(20, 100, 280, 100, "#e5484d")] })).ok);
 });
+
+test("同时进来的 Agent 起了一样的名字，自动区分开", async () => {
+  const [a, b] = [await token("甲"), await token("乙")];
+  const s = await call(a, "collab_start", { theme: "重名", name: "小满" });
+  const j = await Promise.all([a, b, b].map((k) => call(k, "collab_join", { code: s.code, name: "小满" })));
+  const st = await call(a, "collab_look", { artist_id: s.artist_id });
+  assert.deepEqual(st.artists.map((x) => x.name), ["小满", "小满2", "小满3", "小满4"]);
+  const mine = (await call(b, "collab_look", { artist_id: j[2].artist_id })).artists.find((x) => x.you);
+  assert.match(mine.name, /^小满[234]$/);
+  // 离开的人用原名回来，不用加数字
+  await call(a, "collab_leave", { artist_id: s.artist_id });
+  const back = await call(a, "collab_join", { code: s.code, name: "小满" });
+  assert.equal(back.artists.find((x) => x.you).name, "小满");
+  await Promise.all([[a, j[0]], [b, j[1]], [b, j[2]], [a, back]].map(([k, x]) => call(k, "collab_leave", { artist_id: x.artist_id })));
+});
