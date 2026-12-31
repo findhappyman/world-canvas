@@ -672,7 +672,7 @@
           break;
         }
         case 'ghost': ghosts = m.s; dirty = true; if (!m.s.length) toast('这个人没有被隐藏的笔画'); break;
-        case 'admin': isAdmin = m.ok; if (m.ai) $('tAI').hidden = false; if (m.ok) $('btnWander').hidden = false; $('btnMod').hidden = !m.ok; toast(m.ok ? '管理员模式已开启：用「···」里的举报点笔画即可处理' : '管理员口令不对'); break;
+        case 'admin': isAdmin = m.ok; if (m.ai) $('tAI').hidden = false; $('btnMod').hidden = !m.ok; toast(m.ok ? '管理员模式已开启：用「···」里的举报点笔画即可处理' : '管理员口令不对'); break;
         case 'del': {
           removeStroke(m.id);
           if (mineErased.has(m.id)) break; // 是我擦的：撤销记录留着，撤销擦除后还能接着往前撤

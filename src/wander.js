@@ -125,6 +125,7 @@ export class Wanderer {
     this.running = false;
     try { this.backfill(); } catch (e) { console.error("letters backfill failed", e?.stack ?? e); } // 补信失败不能影响画布启动
     try { this.cleanup(); } catch (e) { console.error("wander cleanup failed", e?.stack ?? e); }
+    try { this.shelve(); } catch (e) { console.error("wander shelve failed", e?.stack ?? e); }
   }
 
   // 只跑一次（2026-12）：撤掉它以前画在别人画旁边的画。只留在空地上和画室里画的；日记被清掉的老画也一并撤掉，它们多半是去别人那里画的
@@ -137,6 +138,20 @@ export class Wanderer {
     this.sql.exec("UPDATE wander_log SET why = 'undone' WHERE kind = 'visit' AND g IS NOT NULL");
     this.kv("cleanup_v1", `${c.g} 幅 ${c.n} 笔`);
     console.log(`wander cleanup: 撤掉 ${c.g} 幅 ${c.n} 笔`);
+  }
+
+  // 归档 / 放回它以前的画：WANDER_ART = "0" 时把它的笔画标成 hidden = 2，所有读取都只取 hidden = 0，所以网页和 Agent 都看不到；
+  // 数据一笔不删，改回 "1" 就原样放回。hidden = 1 是被举报隐藏的，两边互不影响。只在设置变了的时候动一次
+  shelve() {
+    const want = this.w.env.WANDER_ART === "0" ? "0" : "1";
+    if ((this.kv("wander_art") ?? "1") !== want) {
+      const [from, to] = want === "0" ? [0, 2] : [2, 0];
+      const n = this.sql.exec("UPDATE strokes SET hidden = ? WHERE owner = ? AND hidden = ?", to, UID, from).rowsWritten;
+      this.kv("wander_art", want);
+      this.w.all('{"t":"reload"}');
+      console.log(`wander shelve: ${want === "0" ? "归档" : "放回"}，写入 ${n} 行`);
+    }
+    this.shelved = want === "0";
   }
 
   // ---------- 回信：它去看了谁的画、在旁边画了什么，写一封信给那位作者（只有本人能看到） ----------
