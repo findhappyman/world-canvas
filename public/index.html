@@ -1512,6 +1512,8 @@
     { id: 'hand', name: '手绘', css: 'border:2px solid #1b1b1f;border-radius:9px 4px 10px 5px' },
   ];
   const inWx = /MicroMessenger/i.test(navigator.userAgent); // 微信里不能下载，也调不起系统分享，只能长按图片
+  // iPhone / iPad（iPadOS 会自称 Mac）：下载链接只会存进「文件」，要进相册得走系统菜单里的「保存图像」（老版本叫「存储图像」）
+  const onIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   const UI_FONT = '-apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
   let arts = [], shAt = 0, shWant = null, shQ = 0, shStrokes = null, shBuf = [], shFile = null, shTimer = 0;
   let shFrame = FRAMES.some((f) => f.id === store.get('wc_frame')) ? store.get('wc_frame') : 'wood';
@@ -1730,16 +1732,21 @@
     shFile = new File([Uint8Array.from(bin, (x) => x.charCodeAt(0))], '无界画布-我的画.jpg', { type: 'image/jpeg' });
     $('shImg').src = url;
     const touch = matchMedia('(pointer: coarse)').matches, can = !inWx && !!(navigator.canShare && navigator.canShare({ files: [shFile] }));
-    $('shSend').hidden = !can; $('shDown').hidden = inWx; $('shDown').classList.toggle('go', !can);
+    $('shSend').hidden = !can; $('shDown').hidden = inWx || (onIOS && !can); $('shDown').classList.toggle('go', !can);
     $('shTip').hidden = !(inWx || touch);
-    $('shTip').textContent = inWx ? '长按图片，发给朋友或保存' : '长按图片也可以保存';
+    $('shDown').textContent = onIOS ? '保存到相册' : '保存图片';
+    $('shTip').textContent = inWx ? '长按图片，发给朋友或保存' : !onIOS ? '长按图片也可以保存'
+      : can ? '点「保存到相册」，再选「保存图像」；长按图片也行' : '长按图片，保存到相册';
   }
   $('shAll').onchange = shRender;
   $('shPrev').onclick = () => shGo(shAt - 1);
   $('shNext').onclick = () => shGo(shAt + 1);
   $('shClose').onclick = closeShare;
   $('shSend').onclick = () => navigator.share({ files: [shFile] }).catch(() => {});
-  $('shDown').onclick = () => { const a = document.createElement('a'); a.href = $('shImg').src; a.download = shFile.name; a.click(); };
+  $('shDown').onclick = () => {
+    if (onIOS) { $('shSend').onclick(); return; }
+    const a = document.createElement('a'); a.href = $('shImg').src; a.download = shFile.name; a.click();
+  };
   $('shLink').onclick = async () => {
     const a = arts[shAt], url = a ? shUrl(a) : `${location.origin}/#${Math.round(view.x)},${Math.round(view.y)},${view.z.toFixed(2)}`;
     try { await navigator.clipboard.writeText(url); toast(a ? '这幅画的链接已复制' : '位置链接已复制，发给朋友就能在这里碰面'); }
