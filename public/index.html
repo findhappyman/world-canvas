@@ -11,10 +11,11 @@
     --card: rgba(255,255,255,.88); --shadow: 0 6px 24px rgba(30,25,15,.10), 0 1px 2px rgba(30,25,15,.08);
     --accent: #0090ff;
   }
-  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  /* 只留单指滚动：连点按钮、在工具栏上双指张开都不该放大整个网页（iOS 不理会 viewport 里的 user-scalable=no） */
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; touch-action: pan-x pan-y; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper); color: var(--ink);
     font: 14px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
-    overscroll-behavior: none; user-select: none; -webkit-user-select: none; }
+    overscroll-behavior: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: crosshair; }
   canvas.hand { cursor: grab; } canvas.flag { cursor: pointer; } canvas.erase { cursor: none; } canvas.grabbing { cursor: grabbing; }
 
@@ -120,7 +121,8 @@
   #ai { position: fixed; left: 50%; bottom: calc(max(16px, env(safe-area-inset-bottom)) + 62px); transform: translateX(-50%);
     width: min(420px, calc(100vw - 24px)); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
   #ai[hidden] { display: none; }
-  #ai textarea { font: inherit; font-size: 15px; resize: none; height: 64px; padding: 9px 11px; border-radius: 10px;
+  /* 小于 16px 时 iOS 点进输入框会自动放大网页 */
+  #ai textarea { font: inherit; font-size: 16px; resize: none; height: 64px; padding: 9px 11px; border-radius: 10px;
     border: 1px solid var(--line); background: #fff; color: var(--ink); outline: none; user-select: text; -webkit-user-select: text; }
   #ai textarea:focus { border-color: var(--accent); }
   #ai .row { display: flex; align-items: center; gap: 8px; }
@@ -1284,6 +1286,8 @@
   cv.addEventListener('pointerup', up);
   cv.addEventListener('pointercancel', up);
   cv.addEventListener('contextmenu', (e) => e.preventDefault());
+  // iOS：一指在画布、一指在按钮上时 touch-action 管不全，这里再拦一次网页缩放。画布自己的双指缩放走 pointer 事件，不受影响
+  if (navigator.maxTouchPoints) document.addEventListener('gesturestart', (e) => e.preventDefault());
 
   cv.addEventListener('wheel', (e) => {
     e.preventDefault();
