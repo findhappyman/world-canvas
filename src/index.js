@@ -5,6 +5,7 @@ import { generate } from "./ai.js";
 import { initAgentTables, issueKey, revokeKeys, handleAgentHttp } from "./agent.js";
 import { collabAt, sendCollabs } from "./collab.js";
 import { Wanderer, WANDER_UID } from "./wander.js";
+import { groupArts } from "./arts.js";
 import { initStatsTables, isBot, noteOpen, noteDraw, markStaff, statsReport } from "./stats.js";
 
 const CHUNK = 2048; // 世界单位；须与前端一致
@@ -23,6 +24,7 @@ const INK_RATE = 30_000;     // 每秒回墨
 const N_CAP = 30;            // 笔画数桶
 const N_RATE = 6;            // 每秒可画笔数
 const DAY = 86_400_000;
+const ART_MAX = 60_000;      // 分享图一次最多取多大范围（世界单位）
 const REPORTS_PER_HOUR = 10;
 // 新人保护期：刚来的人这段时间里不能把笔画大面积压在别人的画上（画在旁边、添一小笔都可以）
 const NEW_MS = 5 * 60_000;
@@ -565,6 +567,19 @@ export class World extends DurableObject {
         ws.send(JSON.stringify({ t: "mine", list: me.uid ? this.myWorks(me.uid, me) : [] }));
         break;
       }
+      case "arts": {
+        // 做分享图：列出我的每一幅画
+        ws.send(JSON.stringify({ t: "arts", list: me.uid ? this.myArts(me.uid) : [] }));
+        break;
+      }
+      case "art": {
+        // 做分享图：要这个范围里的全部笔画，标出哪些是我的
+        const b = m.b;
+        if (!Array.isArray(b) || b.length !== 4 || b.some((v) => num(v, -1e9, 1e9) === null)) return;
+        if (!(b[2] > b[0] && b[3] > b[1]) || Math.max(b[2] - b[0], b[3] - b[1]) > ART_MAX) return;
+        this.sendArt(ws, me, b, num(m.q, 0, 1e9) ?? 0);
+        break;
+      }
       case "random": {
         const skip = Array.isArray(m.skip) ? m.skip.filter((k) => typeof k === "string" && k.length < 40).slice(0, 20) : [];
         ws.send(JSON.stringify({ t: "random", ...(this.randomWork(me, new Set(skip), skip[skip.length - 1]) || { none: true }) }));
@@ -900,6 +915,32 @@ export class World extends DurableObject {
         n: w.ids.size, ts: w.ts, by: w.ai === 2 ? "agent" : w.ai === 1 ? "ai" : "human", like: info ? this.likePayload(info, me) : null,
       };
     });
+  }
+
+  // 分享图用：我的每一幅画的范围，最近的在前。「我的画」按区块合并，一个区块比几屏手机还大，
+  // 几幅不相干的画会被框在一起；这里按笔画之间的距离分，AI/Agent 的一整幅（g）始终算一幅
+  myArts(uid) {
+    const all = new Map();
+    for (const w of this.sql.exec("SELECT cx, cy FROM works WHERE owner = ? ORDER BY id DESC LIMIT 200", uid).toArray()) {
+      if (all.size > 5000) break;
+      for (const r of this.sql.exec(`SELECT s.id, s.x0, s.y0, s.x1, s.y1, s.ts, s.ai, s.g FROM chunks k JOIN strokes s ON s.id = k.sid
+        WHERE k.cx = ? AND k.cy = ? AND s.owner = ? AND s.hidden = 0 LIMIT 2000`, w.cx, w.cy, uid)) all.set(r.id, r);
+    }
+    return groupArts([...all.values()]).slice(0, 30);
+  }
+
+  sendArt(ws, me, b, q) {
+    const rows = this.sql.exec(`SELECT s.id, s.owner, s.c, s.w, s.p FROM (SELECT DISTINCT sid FROM chunks WHERE cx BETWEEN ? AND ? AND cy BETWEEN ? AND ?) k
+      JOIN strokes s ON s.id = k.sid WHERE s.hidden = 0 AND s.x1 >= ? AND s.x0 <= ? AND s.y1 >= ? AND s.y0 <= ? ORDER BY s.id LIMIT 8000`,
+      Math.floor(b[0] / CHUNK), Math.floor(b[2] / CHUNK), Math.floor(b[1] / CHUNK), Math.floor(b[3] / CHUNK), b[0], b[2], b[1], b[3]);
+    let parts = [], size = 0;
+    const flush = (end) => { ws.send(`{"t":"art","q":${q},"end":${end},"s":[${parts.join(",")}]}`); parts = []; size = 0; };
+    for (const r of rows) {
+      const s = `{"id":${r.id},"me":${r.owner === me.uid},"c":"${r.c}","w":${r.w},"p":${r.p}}`;
+      parts.push(s); size += s.length;
+      if (size > 400_000) flush(false);
+    }
+    flush(true);
   }
 
   // 回音：我画完之后，别人在我的画旁边（ECHO_PAD 以内）新添的笔画，按作品汇总（小游画的不算，它会另外写信）
