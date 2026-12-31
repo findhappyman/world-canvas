@@ -6,7 +6,7 @@ const TZ = 8 * 3_600_000; // 按北京时间分天
 const DAYS_SHOWN = 14;
 
 // 链接里的 ?s=代号。不用 ?from=，微信转发时会自己往网址里加 from=timeline 之类的参数
-export const SOURCES = { pyq: "朋友圈", wxq: "微信群", xhs: "小红书", v2ex: "V2EX" };
+export const SOURCES = { pyq: "朋友圈", wxq: "微信群", xhs: "小红书", v2ex: "V2EX", img: "分享图" };
 const BOT = /bot|crawl|spider|slurp|headless|lighthouse|preview|facebookexternalhit|python|curl|wget/i;
 
 export const isBot = (ua) => !ua || BOT.test(ua);

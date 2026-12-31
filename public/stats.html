@@ -98,7 +98,7 @@
       return tr;
     }));
     if (!m.days.length) { const tr = el('tr'), td = el('td', '还没有人打开过', 'muted'); td.colSpan = 4; tr.append(td); $('days').append(tr); }
-    $('links').replaceChildren(...m.sources.filter((r) => r.src !== 'direct' && r.src !== 'other').map((r) => {
+    $('links').replaceChildren(...m.sources.filter((r) => !['direct', 'other', 'img'].includes(r.src)).map((r) => {
       const url = `${location.origin}/?s=${r.src}`, div = el('div', undefined, 'link'), b = el('button', '复制');
       b.onclick = async () => { try { await navigator.clipboard.writeText(url); b.textContent = '已复制'; setTimeout(() => (b.textContent = '复制'), 1500); } catch { prompt('复制：', url); } };
       div.append(el('span', r.name), el('code', url), b);

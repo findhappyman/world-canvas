@@ -180,6 +180,30 @@
   #postcard img { max-width: min(440px, 100%); max-height: calc(100% - 90px); border-radius: 10px; box-shadow: 0 12px 40px rgba(0,0,0,.3); -webkit-touch-callout: default; user-select: auto; -webkit-user-select: auto; }
   #postcard .tip { color: #fff; font-size: 13px; }
   #postcard .acts { display: flex; gap: 8px; }
+  /* 分享画作：上面是成品图（所见即所得，长按就能存），下面选画框 */
+  #share { position: fixed; inset: 0; z-index: 10; background: #eceae4; display: flex; flex-direction: column; align-items: center; gap: 10px;
+    padding: max(10px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); }
+  #share[hidden], #share [hidden] { display: none; }
+  #share header { width: min(560px, 100%); display: flex; align-items: center; justify-content: space-between; flex: none; }
+  #share header b { font-size: 15px; }
+  #shClose { width: 40px; height: 40px; border-radius: 10px; color: var(--muted); font-size: 16px; }
+  #shView { flex: 1; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; }
+  #shImg { max-width: min(560px, 100%); max-height: 100%; min-width: 0; border-radius: 4px; box-shadow: 0 8px 30px rgba(30,25,15,.18);
+    -webkit-touch-callout: default; user-select: auto; -webkit-user-select: auto; }
+  #shMsg { white-space: pre-line; color: var(--muted); font-size: 14px; text-align: center; padding: 0 20px; }
+  #shPick { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  #shPick button { width: 40px; height: 40px; border-radius: 10px; font-size: 20px; color: var(--ink); }
+  #shPick button:disabled { opacity: .3; cursor: default; }
+  #shTip { color: var(--muted); font-size: 13px; flex: none; }
+  #shFrames { display: flex; gap: 4px; max-width: 100%; overflow-x: auto; scrollbar-width: none; flex: none; padding: 2px; }
+  #shFrames::-webkit-scrollbar { display: none; }
+  #shFrames button { flex: none; width: 54px; padding: 6px 0 5px; border-radius: 10px; font-size: 12px; display: grid; justify-items: center; gap: 5px; border: 2px solid transparent; }
+  #shFrames button[aria-pressed="true"] { border-color: var(--ink); background: #fff; font-weight: 600; }
+  #shFrames i { display: block; width: 34px; height: 34px; background: var(--paper); }
+  #shOthers { font-size: 13px; color: var(--muted); display: flex; align-items: center; gap: 6px; flex: none; min-height: 28px; cursor: pointer; }
+  #share .acts { display: flex; gap: 8px; flex: none; }
+  #share .acts button { padding: 11px 16px; border-radius: 10px; font-size: 14px; font-weight: 600; border: 1px solid var(--line); background: #fff; }
+  #share .acts button.go { background: var(--ink); color: #fff; border-color: var(--ink); }
   /* ❤️：挂在一幅画的右上角 */
   #heart { position: fixed; z-index: 2; transform: translate(-50%, -100%); padding: 6px 12px 6px 10px; border-radius: 999px;
     font-size: 14px; font-weight: 650; display: flex; align-items: center; gap: 5px; white-space: nowrap; color: var(--ink);
@@ -190,7 +214,7 @@
   #heart.self { cursor: default; }
   #heart:not(.self):active { transform: translate(-50%, -100%) scale(.92); }
   #heart small { font-size: 11px; font-weight: 500; color: var(--muted); }
-  #toast { position: fixed; left: 50%; bottom: 86px; transform: translate(-50%, 8px); padding: 9px 14px; font-size: 13px;
+  #toast { position: fixed; z-index: 11; left: 50%; bottom: 86px; transform: translate(-50%, 8px); padding: 9px 14px; font-size: 13px;
     opacity: 0; pointer-events: none; transition: opacity .25s, transform .25s; white-space: nowrap; max-width: calc(100vw - 24px);
     overflow: hidden; text-overflow: ellipsis; }
   #toast.on { opacity: 1; transform: translate(-50%, 0); }
@@ -256,7 +280,7 @@
   <button id="btnMine" class="card" title="回到我画过的地方，再点一次看上一幅 (M)">我的画<b class="echo" id="echoN" hidden></b></button>
   <button id="btnRandom" class="card" title="随机飞到别人的一幅作品 (R)"><span class="l">随便</span>逛逛</button>
   <button id="btnEmpty" class="card" title="找一块没人画过的地方">找空地</button>
-  <button id="btnShare" class="card" title="复制当前位置的链接">分享<span class="l">位置</span></button>
+  <button id="btnShare" class="card" title="给自己的画选个画框，做成图片发给朋友；也可以复制当前位置的链接">分享</button>
   <button id="btnMod" class="card" hidden title="查看被处罚的人，恢复误伤">管理</button>
 </div>
 <div id="corner">
@@ -344,9 +368,19 @@
   <div class="acts"><button class="go" id="pcShare">分享</button><button id="pcDown">下载</button><button id="pcClose">关闭</button></div>
 </div>
 
+<div id="share" hidden role="dialog" aria-modal="true" aria-label="分享我的画">
+  <header><b>分享我的画</b><span id="shPick" hidden><button id="shPrev" aria-label="上一幅">‹</button><span id="shN"></span><button id="shNext" aria-label="下一幅">›</button></span><button id="shClose" aria-label="关闭">✕</button></header>
+  <div id="shView"><img id="shImg" alt="带画框和二维码的分享图" hidden><div id="shMsg"></div></div>
+  <div id="shTip" hidden></div>
+  <label id="shOthers" hidden><input type="checkbox" id="shAll">把别人在这里画的也放进来</label>
+  <div id="shFrames" hidden role="group" aria-label="画框"></div>
+  <div class="acts"><button class="go" id="shSend" hidden>分享图片</button><button id="shDown" hidden>保存图片</button><button id="shLink">复制链接</button></div>
+</div>
+
 <button id="heart" class="card" hidden></button>
 <div id="toast" class="card"></div>
 
+<script src="/qr.js"></script>
 <script>
 (() => {
   'use strict';
@@ -540,7 +574,7 @@
   // ---------- 网络 ----------
   let ws = null, retry = 1000;
   // 没连上时：光标之类的直接丢掉；用户点按钮发起的操作要提示一下，不能悄悄没反应
-  const USER_ACTS = new Set(['mine', 'random', 'empty', 'ai', 'agentkey', 'agentrevoke', 'who']);
+  const USER_ACTS = new Set(['mine', 'arts', 'art', 'random', 'empty', 'ai', 'agentkey', 'agentrevoke', 'who']);
   function send(o) {
     if (ws && ws.readyState === 1) { ws.send(JSON.stringify(o)); return true; }
     if (USER_ACTS.has(o.t)) toast('正在连接，稍等一下再试');
@@ -730,6 +764,8 @@
           toast(m.list.length > 1 ? `你的第 ${mineIdx + 1}/${m.list.length} 幅${how} · ${ago(Date.now() - w.ts)}，再点看上一幅` : `你的画${how} · ${ago(Date.now() - w.ts)}`, 3500);
           break;
         }
+        case 'arts': gotArts(m.list); break;
+        case 'art': gotArt(m); break;
         case 'random': {
           if (m.none) { toast('画布上还没有别人的作品，先来画第一笔吧'); break; }
           seenWorks.push(m.key); if (seenWorks.length > 20) seenWorks.shift();
@@ -840,8 +876,8 @@
     h.textContent = '';
     h.append(Object.assign(document.createElement('i'), { textContent: heart.mine || (heart.self && heart.n) ? '♥' : '♡' }));
     h.append(String(heart.n));
-    if (heart.self) h.append(Object.assign(document.createElement('small'), { textContent: '你的画' }));
-    h.title = heart.self ? `你的画收到了 ${heart.n} 颗心` : heart.mine ? '再点一下收回这颗心' : '送一颗心给这幅画（匿名）';
+    if (heart.self) h.append(Object.assign(document.createElement('small'), { textContent: '你的画 · 分享' }));
+    h.title = heart.self ? `你的画收到了 ${heart.n} 颗心，点一下做成图片分享` : heart.mine ? '再点一下收回这颗心' : '送一颗心给这幅画（匿名）';
     h.setAttribute('aria-pressed', heart.mine ? 'true' : 'false');
   }
   function placeHeart() {
@@ -857,7 +893,7 @@
   }
   $('heart').onclick = () => {
     if (!heart) return;
-    if (heart.self) { toast(heart.n ? `你的这幅画收到了 ${heart.n} 颗心` : '还没人给这幅画送心'); return; }
+    if (heart.self) { openShare([(heart.b[0] + heart.b[2]) / 2, (heart.b[1] + heart.b[3]) / 2]); return; }
     heart.mine = !heart.mine; heart.n = Math.max(0, heart.n + (heart.mine ? 1 : -1)); renderHeart();
     send({ t: 'like', k: heart.k, on: heart.mine });
     if (heart.mine) toast(heart.wa ? '送给小游一颗心 ♥' : '送了一颗心 ♥（匿名的）', 1800);
@@ -1285,6 +1321,12 @@
   }
   addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !$('agent').hidden) { $('agent').hidden = true; return; }
+    if (!$('share').hidden) {
+      if (e.key === 'Escape') closeShare();
+      else if (e.key === 'ArrowLeft') shGo(shAt - 1);
+      else if (e.key === 'ArrowRight') shGo(shAt + 1);
+      return;
+    }
     if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
     if (e.code === 'Space') { space = true; cv.classList.add('hand'); e.preventDefault(); }
     else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); }
@@ -1453,9 +1495,250 @@
 
   const seenWorks = []; // 最近看过的作品，随便逛逛时尽量不重复
   $('btnRandom').onclick = () => { needEntry = false; send({ t: 'random', skip: seenWorks }); };
-  $('btnShare').onclick = async () => {
-    const url = `${location.origin}${location.pathname}#${Math.round(view.x)},${Math.round(view.y)},${view.z.toFixed(2)}`;
-    try { await navigator.clipboard.writeText(url); toast('位置链接已复制，发给朋友就能在这里碰面'); }
+  $('btnShare').onclick = () => openShare();
+
+  // ---------- 分享画作：选一幅自己的画，配画框，合成一张带二维码和水印的图片 ----------
+  // 图片全在浏览器里画，不上传。二维码是这幅画在画布上的位置；?s=img 让后台知道是扫图来的
+  const FRAMES = [
+    { id: 'wood', name: '原木', css: 'border:5px solid #b07b46' },
+    { id: 'black', name: '黑框', css: 'border:3px solid #222;outline:3px solid #fff;outline-offset:-6px' },
+    { id: 'gold', name: '金框', css: 'border:5px solid #c79a3b;box-shadow:inset 0 0 0 1px #7d5a17' },
+    { id: 'white', name: '白框', css: 'border:5px solid #fff;box-shadow:0 1px 5px rgba(0,0,0,.35)' },
+    { id: 'tape', name: '胶带', css: 'background:linear-gradient(#f3c969,#f3c969) 50% 0/16px 7px no-repeat,#fff;box-shadow:0 1px 4px rgba(0,0,0,.3)' },
+    { id: 'hand', name: '手绘', css: 'border:2px solid #1b1b1f;border-radius:9px 4px 10px 5px' },
+  ];
+  const inWx = /MicroMessenger/i.test(navigator.userAgent); // 微信里不能下载，也调不起系统分享，只能长按图片
+  const UI_FONT = '-apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+  let arts = [], shAt = 0, shWant = null, shQ = 0, shStrokes = null, shBuf = [], shFile = null, shTimer = 0;
+  let shFrame = FRAMES.some((f) => f.id === store.get('wc_frame')) ? store.get('wc_frame') : 'wood';
+
+  for (const f of FRAMES) {
+    const b = document.createElement('button'), i = document.createElement('i');
+    i.style.cssText = f.css; b.append(i, f.name); b.dataset.f = f.id; b.setAttribute('aria-pressed', f.id === shFrame);
+    b.onclick = () => { shFrame = f.id; store.set('wc_frame', f.id); pick($('shFrames'), b); shRender(); };
+    $('shFrames').append(b);
+  }
+  function shMessage(text) {
+    $('shMsg').textContent = text; $('shMsg').hidden = !text;
+    for (const id of ['shImg', 'shFrames', 'shTip', 'shDown', 'shSend']) $(id).hidden = !!text;
+    if (text) $('shOthers').hidden = true;
+  }
+  // 等不到回复（断线之类）时别一直转
+  function shWait() {
+    clearTimeout(shTimer);
+    shTimer = setTimeout(() => shMessage('没加载出来，网络可能不太好。关掉再试一次吧'), 12000);
+  }
+  function openShare(at) {
+    needEntry = false; fly = null;
+    if (!send({ t: 'arts' })) return;
+    shWant = at || [view.x, view.y];
+    arts = []; shStrokes = null; shQ++; $('shPick').hidden = true;
+    shMessage('正在找你的画…');
+    $('toast').classList.remove('on');
+    $('share').hidden = false; shWait();
+  }
+  function closeShare() { $('share').hidden = true; shQ++; clearTimeout(shTimer); }
+  function gotArts(list) {
+    if ($('share').hidden) return;
+    clearTimeout(shTimer);
+    arts = list;
+    if (!arts.length) { shMessage('你还没画过。先去画一幅，再回来给它配个画框。\n也可以复制链接，请朋友来这个位置一起画'); return; }
+    // 先挑指定位置上的那幅，再挑屏幕里笔数最多的，都没有就挑最近的（尽量不挑只有一两笔的）
+    const [x, y] = shWant, hw = W / 2 / view.z, hh = H / 2 / view.z;
+    const most = (l) => l.reduce((a, b) => (!a || b.n > a.n ? b : a), null);
+    const a = most(arts.filter((a) => x >= a.b[0] && x <= a.b[2] && y >= a.b[1] && y <= a.b[3]))
+      || most(arts.filter((a) => a.b[0] < view.x + hw && a.b[2] > view.x - hw && a.b[1] < view.y + hh && a.b[3] > view.y - hh))
+      || arts.find((a) => a.n > 2) || arts[0];
+    shGo(arts.indexOf(a));
+  }
+  // 画芯：图上 ART_W 宽，高度跟着画的比例走；太扁太长的画上下左右留白
+  const ART_W = 820;
+  function shArea(a) {
+    const w = Math.max(a.b[2] - a.b[0], 40), h = Math.max(a.b[3] - a.b[1], 40), ah = Math.round(ART_W * clamp(h / w, 0.7, 1.3));
+    const z = Math.max(Math.min((ART_W * 0.84) / w, (ah * 0.84) / h, 6), ART_W / 59000), cx = (a.b[0] + a.b[2]) / 2, cy = (a.b[1] + a.b[3]) / 2;
+    return { ah, z, cx, cy, b: [cx - ART_W / 2 / z, cy - ah / 2 / z, cx + ART_W / 2 / z, cy + ah / 2 / z] };
+  }
+  function shGo(i) {
+    if (!arts[i]) return;
+    shAt = i; shStrokes = null; shBuf = []; shQ++;
+    $('shPick').hidden = arts.length < 2; $('shN').textContent = `${i + 1}/${arts.length}`;
+    $('shPrev').disabled = i < 1; $('shNext').disabled = i >= arts.length - 1;
+    shMessage('正在装裱…');
+    $('shAll').checked = false;
+    if (send({ t: 'art', q: shQ, b: shArea(arts[i]).b.map(r2) })) shWait();
+  }
+  function gotArt(m) {
+    if (m.q !== shQ || $('share').hidden) return;
+    for (const s of m.s) shBuf.push(s);
+    if (!m.end) return;
+    clearTimeout(shTimer);
+    shStrokes = shBuf; shBuf = [];
+    if (!shStrokes.some((s) => s.me)) { shMessage('这幅画已经不在画布上了'); return; }
+    shMessage('');
+    // 只有别人真的画进了这幅画的范围，才给「放进来」的选项
+    const b = arts[shAt].b;
+    $('shOthers').hidden = !shStrokes.some((s) => { if (s.me) return false; const o = bboxOf(s.p, s.w / 2); return o[0] < b[2] && o[2] > b[0] && o[1] < b[3] && o[3] > b[1]; });
+    shRender();
+  }
+  // 链接里的缩放按手机屏幕算：扫码的人多半用手机，打开就能看到整幅
+  function shUrl(a, src) {
+    const z = clamp(Math.min(340 / Math.max(a.b[2] - a.b[0], 1), 420 / Math.max(a.b[3] - a.b[1], 1)), MINZ, 2);
+    return `${location.origin}/${src ? '?s=' + src : ''}#${Math.round((a.b[0] + a.b[2]) / 2)},${Math.round((a.b[1] + a.b[3]) / 2)},${z.toFixed(2)}`;
+  }
+
+  // 固定的伪随机：同一个画框每次画出来都一样
+  const seeded = (n) => () => { n = (n * 16807) % 2147483647; return n / 2147483647; };
+  // 四条边各画一个梯形，接缝是 45 度，像真的木条拼的。paint(g, 长, 宽)：在横放的木条上画，y=0 是外沿
+  function mitre(g, x, y, w, h, t, paint) {
+    for (let k = 0; k < 4; k++) {
+      const len = k % 2 ? h : w;
+      g.save();
+      g.translate(x + (k === 1 || k === 2 ? w : 0), y + (k > 1 ? h : 0)); g.rotate((k * Math.PI) / 2);
+      g.beginPath(); g.moveTo(0, 0); g.lineTo(len, 0); g.lineTo(len - t, t); g.lineTo(t, t); g.closePath(); g.clip();
+      paint(g, len, t);
+      g.fillStyle = ['rgba(255,255,255,.10)', 'rgba(0,0,0,.06)', 'rgba(0,0,0,.14)', 'rgba(255,255,255,.02)'][k]; g.fillRect(0, 0, len, t); // 光从左上来
+      g.restore();
+    }
+  }
+  function bars(g, len, t, stops) {
+    const gr = g.createLinearGradient(0, 0, 0, t);
+    for (const [p, c] of stops) gr.addColorStop(p, c);
+    g.fillStyle = gr; g.fillRect(0, 0, len, t);
+  }
+  const shadow = (g, c, blur, dy) => { g.shadowColor = c; g.shadowBlur = blur; g.shadowOffsetY = dy; };
+  // 画框画在画芯（x,y,w,h）外面；over 在画好以后再盖上去的东西
+  const PAINT = {
+    wood(g, x, y, w, h) {
+      const t = 62, X = x - t, Y = y - t, R = seeded(7);
+      g.save(); shadow(g, 'rgba(60,40,15,.38)', 46, 22); g.fillStyle = '#a06c3a'; g.fillRect(X, Y, w + 2 * t, h + 2 * t); g.restore();
+      mitre(g, X, Y, w + 2 * t, h + 2 * t, t, (g, len, t) => {
+        bars(g, len, t, [[0, '#b98350'], [.12, '#c8935c'], [.8, '#b27b45'], [.86, '#8d5c2e'], [1, '#a06c3a']]);
+        for (let i = 0; i < 26; i++) {
+          const y0 = R() * t * .8, a = R() * 5, f = 90 + R() * 160, ph = R() * 6;
+          g.beginPath(); for (let u = 0; u <= len; u += 14) g.lineTo(u, y0 + Math.sin(u / f + ph) * a);
+          g.strokeStyle = `rgba(92,54,20,${.08 + R() * .2})`; g.lineWidth = .8 + R() * 1.8; g.stroke();
+        }
+      });
+    },
+    black(g, x, y, w, h) {
+      const m = 46, t = 26, o = m + t;
+      g.save(); shadow(g, 'rgba(0,0,0,.36)', 46, 22); g.fillStyle = '#1d1d1f'; g.fillRect(x - o, y - o, w + 2 * o, h + 2 * o); g.restore();
+      mitre(g, x - o, y - o, w + 2 * o, h + 2 * o, t, (g, len, t) => bars(g, len, t, [[0, '#3a3a3d'], [.2, '#232325'], [.85, '#161618'], [1, '#000']]));
+      g.fillStyle = '#fff'; g.fillRect(x - m, y - m, w + 2 * m, h + 2 * m);
+      g.strokeStyle = '#d9d6ce'; g.lineWidth = 3; g.strokeRect(x - 1.5, y - 1.5, w + 3, h + 3);
+    },
+    gold(g, x, y, w, h) {
+      const t = 72, X = x - t, Y = y - t;
+      g.save(); shadow(g, 'rgba(70,48,8,.42)', 46, 22); g.fillStyle = '#a87b26'; g.fillRect(X, Y, w + 2 * t, h + 2 * t); g.restore();
+      mitre(g, X, Y, w + 2 * t, h + 2 * t, t, (g, len, t) => {
+        bars(g, len, t, [[0, '#8a6418'], [.07, '#f0d58a'], [.16, '#b98a2e'], [.3, '#8f681c'], [.5, '#e9c974'], [.68, '#b5862b'], [.78, '#f5e0a0'], [.84, '#94691a'], [.93, '#dcb75c'], [1, '#6f4e10']]);
+        // 一圈小珠子
+        const n = Math.round((len - 2 * t) / 22);
+        for (let i = 0; i <= n; i++) {
+          const u = t + ((len - 2 * t) * i) / n, v = t * .5;
+          g.beginPath(); g.arc(u, v, 7, 0, 6.2832); g.fillStyle = '#a27620'; g.fill();
+          g.beginPath(); g.arc(u - 1.5, v - 1.5, 4.5, 0, 6.2832); g.fillStyle = '#f7e6ad'; g.fill();
+        }
+      });
+    },
+    white(g, x, y, w, h) {
+      const t = 58;
+      g.save(); shadow(g, 'rgba(40,34,22,.30)', 50, 22); g.fillStyle = '#fff'; g.fillRect(x - t, y - t, w + 2 * t, h + 2 * t); g.restore();
+      mitre(g, x - t, y - t, w + 2 * t, h + 2 * t, t, (g, len, t) => bars(g, len, t, [[0, '#fff'], [.88, '#fbfaf8'], [.9, '#dedbd3'], [1, '#eeece6']]));
+    },
+    tape(g, x, y, w, h) {
+      const t = 34;
+      g.save(); shadow(g, 'rgba(40,34,22,.24)', 30, 12); g.fillStyle = '#fff'; g.fillRect(x - t, y - t, w + 2 * t, h + 2 * t); g.restore();
+    },
+    hand(g, x, y, w, h) {
+      const R = seeded(23), o = 26;
+      g.fillStyle = PAPER; g.fillRect(x - o, y - o, w + 2 * o, h + 2 * o);
+      g.strokeStyle = '#1b1b1f'; g.lineCap = 'round'; g.lineJoin = 'round';
+      for (const [d, lw] of [[o, 9], [o - 15, 4]]) {
+        const c = [[x - d, y - d], [x + w + d, y - d], [x + w + d, y + h + d], [x - d, y + h + d]];
+        g.lineWidth = lw;
+        c.forEach(([ax, ay], i) => {
+          const [bx, by] = c[(i + 1) % 4], L = Math.hypot(bx - ax, by - ay), ux = (bx - ax) / L, uy = (by - ay) / L, p = [];
+          for (let s = -14; s <= L + 14; s += (L + 28) / 9) { const j = (R() - .5) * 9; p.push(ax + ux * s - uy * j, ay + uy * s + ux * j); }
+          path(p, lw, '#1b1b1f', g);
+        });
+      }
+    },
+  };
+  const OVER = {
+    tape(g, x, y, w) {
+      for (const [cx, a, c] of [[x + 20, -.62, 'rgba(243,201,105,.86)'], [x + w - 20, .62, 'rgba(143,196,214,.86)']]) {
+        g.save(); g.translate(cx, y - 8); g.rotate(a); g.fillStyle = c; g.fillRect(-92, -25, 184, 50);
+        g.fillStyle = 'rgba(255,255,255,.35)'; for (let i = -80; i < 90; i += 26) g.fillRect(i, -25, 9, 50);
+        g.restore();
+      }
+    },
+  };
+  // 有内阴影的画框，画芯看起来才像嵌在里面
+  const INSET = new Set(['wood', 'gold', 'white', 'black']);
+
+  function shCompose(a, list, frame) {
+    const PW = 1080, X = (PW - ART_W) / 2, Y = 136, { ah, z, cx, cy } = shArea(a), foot = Y + ah + 136, PH = foot + 264;
+    const c = document.createElement('canvas'), g = c.getContext('2d');
+    c.width = PW; c.height = PH;
+    // 墙
+    const wall = g.createLinearGradient(0, 0, 0, PH);
+    wall.addColorStop(0, '#f3f0e9'); wall.addColorStop(1, '#e6e1d6');
+    g.fillStyle = wall; g.fillRect(0, 0, PW, PH);
+    PAINT[frame](g, X, Y, ART_W, ah);
+    // 画
+    g.save();
+    g.beginPath(); g.rect(X, Y, ART_W, ah); g.clip();
+    g.fillStyle = PAPER; g.fillRect(X, Y, ART_W, ah);
+    g.save();
+    g.translate(X + ART_W / 2, Y + ah / 2); g.scale(z, z); g.translate(-cx, -cy);
+    g.lineCap = 'round'; g.lineJoin = 'round';
+    for (const s of list) path(s.p, s.w, s.c, g);
+    g.restore();
+    // 水印：半透明，带浅色描边，压在深色的画上也看得见
+    g.font = `600 34px ${UI_FONT}`; g.textAlign = 'right'; g.textBaseline = 'alphabetic'; g.lineJoin = 'round';
+    g.strokeStyle = 'rgba(251,250,247,.55)'; g.lineWidth = 5; g.strokeText('无界画布', X + ART_W - 26, Y + ah - 28);
+    g.fillStyle = 'rgba(27,27,31,.42)'; g.fillText('无界画布', X + ART_W - 26, Y + ah - 28);
+    if (INSET.has(frame)) {
+      g.beginPath(); g.rect(X - 60, Y - 60, ART_W + 120, ah + 120); g.rect(X, Y, ART_W, ah);
+      shadow(g, 'rgba(30,20,5,.45)', 16, 5); g.fillStyle = '#000'; g.fill('evenodd');
+    }
+    g.restore();
+    if (OVER[frame]) OVER[frame](g, X, Y, ART_W, ah);
+    // 右下角二维码
+    const m = qrMatrix(shUrl(a, 'img')), n = m.length, cell = Math.floor(210 / n), qs = cell * n, pad = cell * 4, qx = PW - 72 - qs - 2 * pad, qy = foot + Math.round((264 - 48 - qs - 2 * pad) / 2);
+    g.fillStyle = '#fff'; g.beginPath(); g.roundRect(qx, qy, qs + 2 * pad, qs + 2 * pad, 12); g.fill();
+    g.fillStyle = '#1b1b1f';
+    m.forEach((r, y) => r.forEach((v, x) => { if (v) g.fillRect(qx + pad + x * cell, qy + pad + y * cell, cell, cell); }));
+    // 左下角署名
+    const d = new Date(a.ts), who = a.by === 'agent' ? `${myName} 的 Agent` : myName, tw = qx - 72 - 32;
+    g.textAlign = 'left'; g.fillStyle = '#1b1b1f'; g.font = `650 42px ${UI_FONT}`; g.fillText(`${who} 画的`, 72, foot + 88, tw);
+    g.fillStyle = '#6f6e77'; g.font = `28px ${UI_FONT}`;
+    g.fillText(`${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日 · 无界画布`, 72, foot + 136, tw);
+    g.fillText('扫码到画布上看这幅画', 72, foot + 178, tw);
+    return c;
+  }
+  function shRender() {
+    if (!shStrokes) return;
+    const a = arts[shAt], list = $('shAll').checked ? shStrokes : shStrokes.filter((s) => s.me);
+    // 用 data: 地址，微信里长按才存得下来
+    const url = shCompose(a, list, shFrame).toDataURL('image/jpeg', 0.92), bin = atob(url.split(',')[1]);
+    shFile = new File([Uint8Array.from(bin, (x) => x.charCodeAt(0))], '无界画布-我的画.jpg', { type: 'image/jpeg' });
+    $('shImg').src = url;
+    const touch = matchMedia('(pointer: coarse)').matches, can = !inWx && !!(navigator.canShare && navigator.canShare({ files: [shFile] }));
+    $('shSend').hidden = !can; $('shDown').hidden = inWx; $('shDown').classList.toggle('go', !can);
+    $('shTip').hidden = !(inWx || touch);
+    $('shTip').textContent = inWx ? '长按图片，发给朋友或保存' : '长按图片也可以保存';
+  }
+  $('shAll').onchange = shRender;
+  $('shPrev').onclick = () => shGo(shAt - 1);
+  $('shNext').onclick = () => shGo(shAt + 1);
+  $('shClose').onclick = closeShare;
+  $('shSend').onclick = () => navigator.share({ files: [shFile] }).catch(() => {});
+  $('shDown').onclick = () => { const a = document.createElement('a'); a.href = $('shImg').src; a.download = shFile.name; a.click(); };
+  $('shLink').onclick = async () => {
+    const a = arts[shAt], url = a ? shUrl(a) : `${location.origin}/#${Math.round(view.x)},${Math.round(view.y)},${view.z.toFixed(2)}`;
+    try { await navigator.clipboard.writeText(url); toast(a ? '这幅画的链接已复制' : '位置链接已复制，发给朋友就能在这里碰面'); }
     catch { prompt('复制这个链接：', url); }
   };
   $('me').onclick = () => {
