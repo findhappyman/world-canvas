@@ -486,7 +486,8 @@ export class World extends DurableObject {
         break;
       }
       case "wander": {
-        // 不带 op：看它的状态和日记；带 op：管理员操作
+        // 不带 op：看它的状态和日记；带 op：管理员操作。关掉以后都不响应
+        if (!this.wander.on()) break;
         if (m.op) { if (me.admin) this.wander.admin(m.op, m.g).then(() => ws.send(JSON.stringify(this.wander.log()))); }
         else ws.send(JSON.stringify(this.wander.log()));
         break;
@@ -935,9 +936,10 @@ export class World extends DurableObject {
   // 随机挑一幅别人的作品：从作品索引里均匀抽一行，再把同一作者在附近 3×3 区块里的笔画合成一幅
   // skip 是客户端最近看过的作品 key，尽量不重复；优先笔数多一点的，避免总落在一个点上
   randomWork(me, skip, last) {
+    const gone = this.wander.shelved ? WANDER_UID : ""; // 小游的画归档后别再抽到它
     // 三成的时候从收到 ❤️ 的画里挑（心越多越容易被挑到），好作品更容易被看到
     if (Math.random() < 0.3) {
-      const hot = this.sql.exec("SELECT k, n FROM liked WHERE n > 0 AND owner != ? ORDER BY n DESC LIMIT 50", me.uid || "").toArray()
+      const hot = this.sql.exec("SELECT k, n FROM liked WHERE n > 0 AND owner != ? AND owner != ? ORDER BY n DESC LIMIT 50", me.uid || "", gone).toArray()
         .filter((h) => !skip.has(h.k));
       let r = Math.random() * hot.reduce((a, h) => a + Math.sqrt(h.n), 0);
       const h = hot.find((h) => (r -= Math.sqrt(h.n)) <= 0);
@@ -950,7 +952,7 @@ export class World extends DurableObject {
     if (!max) return null;
     let best = null;
     for (let i = 0; i < 16; i++) {
-      const w = this.sql.exec("SELECT id, owner, cx, cy FROM works WHERE id >= ? ORDER BY id LIMIT 1", 1 + Math.floor(Math.random() * max)).toArray()[0];
+      const w = this.sql.exec("SELECT id, owner, cx, cy FROM works WHERE id >= ? AND owner != ? ORDER BY id LIMIT 1", 1 + Math.floor(Math.random() * max), gone).toArray()[0];
       if (!w || w.owner === me.uid) continue;
       const g = this.sql.exec(`
         SELECT COUNT(*) AS n, MIN(s.x0) AS x0, MIN(s.y0) AS y0, MAX(s.x1) AS x1, MAX(s.y1) AS y1, MAX(s.ts) AS ts, MAX(s.ai) AS ai, MAX(s.iph) AS iph
