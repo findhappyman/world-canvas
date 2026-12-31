@@ -1683,6 +1683,26 @@
   // 有内阴影的画框，画芯看起来才像嵌在里面
   const INSET = new Set(['wood', 'gold', 'white', 'black']);
 
+  // 署名和二维码的墨色，从画框里取。都要够深：墙是浅的，太淡了压缩后扫不出来
+  const INK = { wood: '#5a3516', black: '#1b1b1f', gold: '#5c420f', white: '#4a4740', tape: '#2f5163', hand: '#1b1b1f' };
+  // 圆角的二维码：相邻的黑格连成一片，只磨圆露在外面的角。三个定位角的圆角别再加大，试过，压缩后更容易扫不出来
+  function drawQr(g, m, x, y, s) {
+    const n = m.length, eye = (r, c) => (r < 7 && (c < 7 || c >= n - 7)) || (r >= n - 7 && c < 7);
+    const on = (r, c) => !!(m[r] && m[r][c]) && !eye(r, c), R = s * .35;
+    g.beginPath();
+    for (let r = 0; r < n; r++) for (let c = 0; c < n; c++) {
+      if (!on(r, c)) continue;
+      const u = on(r - 1, c), d = on(r + 1, c), l = on(r, c - 1), t = on(r, c + 1);
+      g.roundRect(x + c * s, y + r * s, s, s, [u || l ? 0 : R, u || t ? 0 : R, d || t ? 0 : R, d || l ? 0 : R]);
+    }
+    g.fill();
+    for (const [r, c] of [[0, 0], [0, n - 7], [n - 7, 0]]) {
+      const X = x + c * s, Y = y + r * s;
+      g.beginPath(); g.roundRect(X, Y, 7 * s, 7 * s, s); g.roundRect(X + s, Y + s, 5 * s, 5 * s, .5 * s); g.fill('evenodd');
+      g.beginPath(); g.roundRect(X + 2 * s, Y + 2 * s, 3 * s, 3 * s, .5 * s); g.fill();
+    }
+  }
+
   function shCompose(a, list, frame) {
     const PW = 1080, X = (PW - ART_W) / 2, Y = 136, { ah, z, cx, cy } = shArea(a), foot = Y + ah + 136, PH = foot + 264;
     const c = document.createElement('canvas'), g = c.getContext('2d');
@@ -1711,14 +1731,12 @@
     }
     g.restore();
     if (OVER[frame]) OVER[frame](g, X, Y, ART_W, ah);
-    // 右下角二维码
-    const m = qrMatrix(shUrl(a, 'img')), n = m.length, cell = Math.floor(210 / n), qs = cell * n, pad = cell * 4, qx = PW - 72 - qs - 2 * pad, qy = foot + Math.round((264 - 48 - qs - 2 * pad) / 2);
-    g.fillStyle = '#fff'; g.beginPath(); g.roundRect(qx, qy, qs + 2 * pad, qs + 2 * pad, 12); g.fill();
-    g.fillStyle = '#1b1b1f';
-    m.forEach((r, y) => r.forEach((v, x) => { if (v) g.fillRect(qx + pad + x * cell, qy + pad + y * cell, cell, cell); }));
+    // 右下角二维码：不垫白底，用画框的颜色直接印在墙上，和署名同色；右边对齐画框，上下和署名居中
+    const ink = INK[frame], m = qrMatrix(shUrl(a, 'img')), cell = Math.floor(210 / m.length), qs = cell * m.length, qx = PW - 72 - qs, qy = foot + 118 - Math.round(qs / 2);
+    g.fillStyle = ink; drawQr(g, m, qx, qy, cell);
     // 左下角署名
-    const d = new Date(a.ts), who = a.by === 'agent' ? `${myName} 的 Agent` : myName, tw = qx - 72 - 32;
-    g.textAlign = 'left'; g.fillStyle = '#1b1b1f'; g.font = `650 42px ${UI_FONT}`; g.fillText(`${who} 画的`, 72, foot + 88, tw);
+    const d = new Date(a.ts), who = a.by === 'agent' ? `${myName} 的 Agent` : myName, tw = qx - 72 - 48;
+    g.textAlign = 'left'; g.fillStyle = ink; g.font = `650 42px ${UI_FONT}`; g.fillText(`${who} 画的`, 72, foot + 88, tw);
     g.fillStyle = '#6f6e77'; g.font = `28px ${UI_FONT}`;
     g.fillText(`${d.getFullYear()} 年 ${d.getMonth() + 1} 月 ${d.getDate()} 日 · 无界画布`, 72, foot + 136, tw);
     g.fillText('扫码到画布上看这幅画', 72, foot + 178, tw);
